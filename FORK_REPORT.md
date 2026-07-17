@@ -138,8 +138,11 @@ also returned zero hits against source files. (An initial broader sweep matched
 
 - Fresh `git init` on the target — no history copied from source, so no
   previously-stripped material can leak via past commits.
-- Single initial commit `156c54e` on branch `main`, 66 files tracked.
-- Working tree clean.
+- Fresh `git init` on branch `main`; 66 source files in the initial commit
+  `156c54e`, plus two follow-up docs commits (`52782d7`, `9121a7b`) touching
+  only this report. All three commits are secret-free.
+- Working tree has one intentional modification: `.github/workflows/release.yml`
+  hardened post-fork (concurrency, scoped permissions, brew retry, dispatch tag input).
 - Commit author: `khr898 <khr898@users.noreply.github.com>` (preserved as GPL
   copyright holder per user instruction).
 

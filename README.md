@@ -4,6 +4,8 @@ A native macOS video player built in Swift on top of [libmpv](https://mpv.io/).
 Renders through Metal 3 / Core Video, decodes via VideoToolbox, and ships with
 integrated [Anime4K](https://github.com/bloc97/Anime4K) upscaling shaders.
 
+Repository: <https://github.com/khr898/Glass-player-macOS>
+
 - **Requires:** macOS 14.0 or later, Apple Silicon (arm64)
 - **License:** see `LICENSE`
 
@@ -44,19 +46,24 @@ integrated [Anime4K](https://github.com/bloc97/Anime4K) upscaling shaders.
 - Configurable network cache (up to 2 GB demuxer buffer), read‑ahead, reconnect,
   user‑agent, and force‑seekable stream options.
 
-## Install
+## Build from source
 
 ### 1. Prerequisites
 
-- macOS 14.0+ on Apple Silicon.
-- Xcode Command Line Tools (provides `swiftc`, `metal`, `iconutil`, `vtool`, `codesign`).
-- libmpv from Homebrew:
-
-```sh
-brew install mpv
-```
+- macOS 14.0 (Sonoma) or later on Apple Silicon (arm64).
+- Xcode or the Xcode Command Line Tools (provides `swiftc`, `metal`, `iconutil`,
+  `vtool`, `codesign`):
+  ```sh
+  xcode-select --install
+  ```
+- Homebrew with `mpv` installed:
+  ```sh
+  brew install mpv
+  ```
 
 ### 2. Build & install
+
+One command:
 
 ```sh
 ./build.sh
@@ -75,9 +82,23 @@ Build options (env vars):
 |---|---|---|
 | `BUILD_PROFILE` | `optimized` | `optimized` (O3 + LTO) or `debug` |
 | `NO_INSTALL` | `0` | `1` = skip copying to `/Applications` |
+| `SKIP_SIGN` | `0` | `1` = skip ad‑hoc codesign (for CI) |
 | `CREATE_DMG` | `1` | `0` = skip DMG creation |
+| `BUILD_ROOT_DIR` | `./build/macos` | Override build output root |
 
-### 3. Bypass the ad‑hoc signature prompt
+### 3. Release build (matches CI)
+
+The GitHub Actions release workflow (`.github/workflows/release.yml`) triggers on
+any tag push matching `v*` and produces a signed DMG attached to a GitHub Release.
+To reproduce that build locally without installing or signing:
+
+```sh
+NO_INSTALL=1 SKIP_SIGN=1 CREATE_DMG=1 BUILD_PROFILE=optimized ./build.sh
+```
+
+Output: `build/macos/optimized/GlassPlayer.dmg`.
+
+### 4. Bypass the ad‑hoc signature prompt
 
 The app is **ad‑hoc signed** (`codesign --sign -`) and is **not notarized**, so
 Gatekeeper blocks first launch with *"Glass Player cannot be opened because it is
@@ -153,6 +174,27 @@ Pick by inspecting the source in A → B → C order; use the matched `+` mode f
 | Close window | `Cmd+W` |
 | Quit | `Cmd+Q` |
 
+## Screenshots
+
+<table>
+  <tr>
+    <td align="center"><img src="screenshots/ss-1.jpg" width="600" alt="ss-1"></td>
+  </tr>
+  <tr>
+    <td align="center"><img src="screenshots/ss-2.jpg" width="600" alt="ss-2"></td>
+  </tr>
+  <tr>
+    <td align="center"><img src="screenshots/ss-3.jpg" width="600" alt="ss-3"></td>
+  </tr>
+</table>
+
 ## License
 
-See `LICENSE`.
+Glass Player is free software licensed under the **GNU General Public License
+v3.0 only** (GPL‑3.0‑only). See [`LICENSE`](LICENSE) for the full text. The
+bundled Anime4K shaders retain their own upstream license; see the
+[Anime4K project](https://github.com/bloc97/Anime4K) for details.
+
+## Contributing
+
+See [`CONTRIBUTING.md`](CONTRIBUTING.md).

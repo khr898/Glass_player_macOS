@@ -8,9 +8,16 @@ on:
     tags:
       - 'v*'
   workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Tag to release (e.g. v2.2.0). Must already exist.'
+        required: true
+        type: string
 
-permissions:
-  contents: write
+# Cancel superseded tag-push runs; never block different tags.
+concurrency:
+  group: release-${{ github.ref_name || github.run_id }}
+  cancel-in-progress: false
 
 jobs:
   get-version:
@@ -27,12 +34,20 @@ jobs:
 
       - name: Resolve Tag Version
         id: version
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
         run: |
-          if [[ "${{ github.ref_type }}" == "tag" ]]; then
+          if [[ -n "$INPUT_TAG" ]]; then
+            TAG_NAME="$INPUT_TAG"
+          elif [[ "${{ github.ref_type }}" == "tag" ]]; then
             TAG_NAME="${{ github.ref_name }}"
           else
             git fetch --tags --force
-            TAG_NAME=$(git describe --tags --abbrev=0 2>/dev/null || echo "v2.2.07042026")
+            TAG_NAME=$(git describe --tags --abbrev=0 2>/dev/null || echo "")
+          fi
+          if [[ -z "$TAG_NAME" ]]; then
+            echo "No tag resolved (workflow_dispatch requires an existing tag). Aborting." >&2
+            exit 1
           fi
           VERSION="${TAG_NAME#v}"
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
@@ -50,7 +65,11 @@ jobs:
 
       # ─── macOS Build Strategy ─────────────────────────────────────────────
       - name: Install mpv (macOS)
-        run: brew install mpv
+        env:
+          HOMEBREW_NO_INSTALL_CLEANUP: 1
+          HOMEBREW_NO_AUTO_UPDATE: 1
+        run: |
+          brew install mpv || { brew update-reset && brew install mpv; }
 
       - name: Set App Version in Info.plist (macOS)
         run: |
@@ -61,9 +80,14 @@ jobs:
           chmod +x build.sh
           NO_INSTALL=1 SKIP_SIGN=1 CREATE_DMG=1 BUILD_PROFILE=optimized ./build.sh
 
+      - name: Verify DMG built (macOS)
+        run: |
+          test -f build/macos/optimized/GlassPlayer.dmg
+
       - name: Rename DMG Package (macOS)
         run: |
-          mv build/macos/optimized/GlassPlayer.dmg build/macos/optimized/GlassPlayer-${{ needs.get-version.outputs.version }}-macOS-arm64.dmg
+          mv -f build/macos/optimized/GlassPlayer.dmg "build/macos/optimized/GlassPlayer-${{ needs.get-version.outputs.version }}-macOS-arm64.dmg"
+          ls -la build/macos/optimized/GlassPlayer-*.dmg
 
       # ─── Upload Artifacts ────────────────────────────────────────────────
       - name: Upload macOS DMG Artifact
@@ -76,6 +100,8 @@ jobs:
     name: Create/Update GitHub Release
     needs: [get-version, build]
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - name: Download Built Artifacts
         uses: actions/download-artifact@v4
