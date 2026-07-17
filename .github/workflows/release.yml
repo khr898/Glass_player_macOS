@@ -1,0 +1,105 @@
+# ═══════════════════════════════════════════════════════════════════════
+# Glass Player — macOS Release Build
+# ═══════════════════════════════════════════════════════════════════════
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  get-version:
+    name: Determine Target Release Version
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      tag_name: ${{ steps.version.outputs.tag_name }}
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Resolve Tag Version
+        id: version
+        run: |
+          if [[ "${{ github.ref_type }}" == "tag" ]]; then
+            TAG_NAME="${{ github.ref_name }}"
+          else
+            git fetch --tags --force
+            TAG_NAME=$(git describe --tags --abbrev=0 2>/dev/null || echo "v2.2.07042026")
+          fi
+          VERSION="${TAG_NAME#v}"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "tag_name=$TAG_NAME" >> "$GITHUB_OUTPUT"
+          echo "Resolved version: $VERSION"
+          echo "Resolved tag: $TAG_NAME"
+
+  build:
+    name: Build (macOS arm64)
+    needs: get-version
+    runs-on: macos-26
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      # ─── macOS Build Strategy ─────────────────────────────────────────────
+      - name: Install mpv (macOS)
+        run: brew install mpv
+
+      - name: Set App Version in Info.plist (macOS)
+        run: |
+          plutil -replace CFBundleShortVersionString -string "${{ needs.get-version.outputs.version }}" Info.plist
+
+      - name: Build App & Generate DMG Bundle (macOS)
+        run: |
+          chmod +x build.sh
+          NO_INSTALL=1 SKIP_SIGN=1 CREATE_DMG=1 BUILD_PROFILE=optimized ./build.sh
+
+      - name: Rename DMG Package (macOS)
+        run: |
+          mv build/macos/optimized/GlassPlayer.dmg build/macos/optimized/GlassPlayer-${{ needs.get-version.outputs.version }}-macOS-arm64.dmg
+
+      # ─── Upload Artifacts ────────────────────────────────────────────────
+      - name: Upload macOS DMG Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: GlassPlayer-macOS-arm64
+          path: build/macos/optimized/GlassPlayer-*.dmg
+
+  release:
+    name: Create/Update GitHub Release
+    needs: [get-version, build]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download Built Artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+
+      - name: Display Downloaded Files
+        run: find artifacts -type f
+
+      - name: Publish to GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ needs.get-version.outputs.tag_name }}
+          name: Glass Player ${{ needs.get-version.outputs.version }}
+          draft: false
+          prerelease: false
+          generate_release_notes: true
+          files: |
+            artifacts/**/*.dmg
+          body: |
+            ## Glass Player ${{ needs.get-version.outputs.version }}
+
+            ### Installation
+            - **macOS (Apple Silicon)**: Download `GlassPlayer-${{ needs.get-version.outputs.version }}-macOS-arm64.dmg`
+
+            ### Requirements
+            - **macOS**: macOS 14.0 (Sonoma) or later

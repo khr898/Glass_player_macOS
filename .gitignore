@@ -1,0 +1,71 @@
+# ==========================================
+# Glass Player Production Gitignore
+# ==========================================
+
+# macOS system files
+.DS_Store
+._*
+.Spotlight-V100
+.Trashes
+
+# IDE & Editor caches / metadata
+.vscode/
+.idea/
+*.suo
+*.user
+*.userossc
+*.sln.docstates
+*.sln
+
+# Xcode / Apple Build & Caches
+build/
+DerivedData/
+*.xcodeproj/
+!*.xcodeproj/project.pbxproj
+!*.xcodeproj/xcshareddata/
+*.xcworkspace/
+!*.xcworkspace/contents.xcworkspacedata
+xcuserdata/
+*.xccheckout
+*.moved-aside
+*.pin
+*.xcresult
+*.dSYM/
+
+# Qt Creator & Qt Build artifacts
+*.autosave
+*.qmlc
+*.jsc
+object_script.*
+qrc_*.cpp
+ui_*.h
+*.pro.user
+*.pro.user.*
+
+# Compiled Binaries & Libraries
+*.o
+*.d
+*.a
+*.so
+*.dylib
+*.zip
+*.tar.gz
+*.7z
+
+# App logs & caches
+*.log
+
+# Debug / analysis dump files (developer artifacts)
+dumpbin_*.txt
+*_exports*.txt
+pri_dump*.xml
+pri_dump*.txt
+build_log.txt
+stderr.txt
+stdout.txt
+test_output.txt
+resources.pri.xml
+
+# User runtime data
+configs/watch_later/
+
