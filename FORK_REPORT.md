@@ -119,13 +119,20 @@ Requested verification command:
 grep -ril "graphify\|\.claude\|CLAUDE" /Users/user/opensource-staging/Glass-player
 ```
 
-**Result: zero hits (exit code 1 — no matches).** Confirmed clean.
+**Result over source/config/code files: zero hits (exit code 1 — no matches).**
+Confirmed clean.
+
+After this report file was added to the tree, the same command returns exactly
+one hit: `FORK_REPORT.md` itself, which documents the removed tooling by name
+(`graphify`, `.claude`, `CLAUDE`). This is an expected self-reference, not a
+leak — none of the project's source, build, CI, or config files contain any of
+these strings.
 
 An expanded case-insensitive sweep
 (`grep -rEin "(graphify|\.claude|claude\b|CLAUDE\.md|aider|copilot|\.cursor/)" …`)
-also returned zero hits. (An initial broader sweep matched `cursorHidden` in
-`PlayerWindow.swift`, a substring false positive — `cursorHidden` has nothing
-to do with Claude or any AI tooling.)
+also returned zero hits against source files. (An initial broader sweep matched
+`cursorHidden` in `PlayerWindow.swift`, a substring false positive —
+`cursorHidden` has nothing to do with Claude or any AI tooling.)
 
 ## Git State
 
