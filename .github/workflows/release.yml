@@ -64,12 +64,19 @@ jobs:
         uses: actions/checkout@v4
 
       # ─── macOS Build Strategy ─────────────────────────────────────────────
-      - name: Install mpv (macOS)
+      - name: Install mpv + Vulkan stack (macOS)
         env:
           HOMEBREW_NO_INSTALL_CLEANUP: 1
           HOMEBREW_NO_AUTO_UPDATE: 1
         run: |
-          brew install mpv || { brew update-reset && brew install mpv; }
+          # mpv pulls libplacebo + vulkan-loader transitively; molten-vk is a
+          # runtime ICD dep (loaded via JSON, not linked) so install it
+          # explicitly. build.sh enforces libplacebo >= 7.360.1 (color-patch
+          # bug) and bundles MoltenVK + the ICD manifest into the app.
+          brew install mpv molten-vk || { brew update-reset && brew install mpv molten-vk; }
+          # Pin to latest libplacebo + vulkan-loader + molten-vk to avoid the
+          # color-patch regression (libplacebo < 7.360.1).
+          brew upgrade libplacebo vulkan-loader molten-vk mpv 2>/dev/null || true
 
       - name: Set App Version in Info.plist (macOS)
         run: |

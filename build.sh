@@ -31,6 +31,35 @@ echo "Profile: $BUILD_PROFILE"
 rm -rf "$BUILD_DIR"
 mkdir -p "$BUILD_DIR"
 
+# ─── Dependency preflight: libplacebo + MoltenVK + Vulkan loader ─────────
+# libplacebo >= 7.360.1 required — older versions hit the color-patch bug.
+# molten-vk + vulkan-loader bundled explicitly below so Vulkan works on
+# machines without homebrew (libvulkan loads MoltenVK at runtime via an
+# ICD JSON; the dylib dep walker never pulls it in).
+echo "=== Checking Vulkan/libplacebo deps ==="
+ENSURE_LATEST_DEPS="${ENSURE_LATEST_DEPS:-0}"
+LIBPLACEBO_MIN="7.360.1"
+require_brew() {
+    brew list --versions "$1" >/dev/null 2>&1 || {
+        echo "FAIL: $1 not installed. Run: brew install $1"; exit 1
+    }
+}
+for dep in libplacebo vulkan-loader molten-vk mpv; do require_brew "$dep"; done
+if [[ "$ENSURE_LATEST_DEPS" == "1" ]]; then
+    echo "  ENSURE_LATEST_DEPS=1 → upgrading libplacebo vulkan-loader molten-vk mpv"
+    brew upgrade libplacebo vulkan-loader molten-vk mpv 2>/dev/null || true
+fi
+installed_lp="$(brew list --versions libplacebo | awk '{print $2}')"
+if printf '%s\n%s\n' "$LIBPLACEBO_MIN" "$installed_lp" | sort -V -C; then
+    echo "  libplacebo $installed_lp >= $LIBPLACEBO_MIN ✓"
+else
+    echo "FAIL: libplacebo $installed_lp < required $LIBPLACEBO_MIN (color-patch bug). Run: brew upgrade libplacebo"
+    exit 1
+fi
+echo "  libplacebo:    $installed_lp"
+echo "  vulkan-loader: $(brew list --versions vulkan-loader | awk '{print $2}')"
+echo "  molten-vk:     $(brew list --versions molten-vk | awk '{print $2}')"
+
 COMMON_SWIFTC_FLAGS=(
     -import-objc-header "$PROJECT_DIR/BridgingHeader.h"
     -I /opt/homebrew/include
@@ -255,6 +284,45 @@ process_deps() {
 # Start with the executable
 process_deps "$APP_BUNDLE/Contents/MacOS/$APP_NAME"
 echo "  Bundled $(ls -1 "$FRAMEWORKS_DIR" | wc -l | tr -d ' ') libraries"
+
+# ─── Bundle MoltenVK + Vulkan ICD (runtime dep, not linked) ────────────
+# libvulkan (from vulkan-loader) loads the ICD driver at runtime via a JSON
+# manifest; otool -L never shows it, so process_deps misses it. Without this
+# block Vulkan is dead on a clean machine. Bundle the dylib into Frameworks
+# and the ICD JSON into Resources/vulkan/icd.d, with library_path rewritten
+# to a path relative to the JSON file (Vulkan loader spec: relative paths
+# resolve against the JSON's directory, NOT @executable_path).
+echo "=== Bundling MoltenVK + Vulkan ICD ==="
+MOLTENVK_SRC="$(brew --prefix molten-vk)/lib/libMoltenVK.dylib"
+VULKAN_LOADER_LIB="$(brew --prefix vulkan-loader)/lib/libvulkan.dylib"
+ICD_DIR="$APP_BUNDLE/Contents/Resources/vulkan/icd.d"
+mkdir -p "$ICD_DIR"
+[ -f "$MOLTENVK_SRC" ] || { echo "FAIL: libMoltenVK.dylib not found at $MOLTENVK_SRC"; exit 1; }
+cp "$MOLTENVK_SRC" "$FRAMEWORKS_DIR/libMoltenVK.dylib"
+chmod 755 "$FRAMEWORKS_DIR/libMoltenVK.dylib"
+install_name_tool -id "@executable_path/../Frameworks/libMoltenVK.dylib" "$FRAMEWORKS_DIR/libMoltenVK.dylib" 2>/dev/null || true
+# ICD JSON: library_path is relative to the JSON file's own directory.
+# JSON lives at Contents/Resources/vulkan/icd.d/, Frameworks at
+# Contents/Frameworks/, so the relative hop is ../../../Frameworks/libMoltenVK.dylib
+# (icd.d → vulkan → Resources → Contents, then into Frameworks).
+cat > "$ICD_DIR/MoltenVK_icd.json" <<'ICDJSON'
+{
+    "file_format_version": "1.0.0",
+    "ICD": {
+        "library_path": "../../../Frameworks/libMoltenVK.dylib",
+        "api_version": "1.4.0",
+        "is_portability_driver": true
+    }
+}
+ICDJSON
+echo "  Bundled libMoltenVK.dylib → Contents/Frameworks/"
+echo "  Wrote ICD manifest → Contents/Resources/vulkan/icd.d/MoltenVK_icd.json"
+# Process deps for the newly bundled Vulkan libs so their own transitive
+# deps (libvulkan's) get pulled in and rewritten too.
+if [ -f "$VULKAN_LOADER_LIB" ]; then
+    bundle_lib "$VULKAN_LOADER_LIB"
+fi
+process_deps "$FRAMEWORKS_DIR/libMoltenVK.dylib"
 
 # ─── Lower deployment floor to the app target ─────────────────────────
 # Homebrew bottles build for the build machine's macOS (here 26.0), so every
