@@ -1960,6 +1960,20 @@ class PlayerWindow: NSWindowController, NSWindowDelegate, MPVControllerDelegate,
 
     private func hideControls() {
         guard controlsVisible, !isPaused else { return }
+        // Keep controls visible while the cursor is over the top bar or the
+        // controls bar — the user is aiming for a button (notably the close
+        // traffic light in fullscreen, which sits above contentView's tracking
+        // area so mouseMoved doesn't reset the timer while hovering it). Without
+        // this guard the auto-hide timer fires mid-aim and the button retracts
+        // before the click lands. Re-arm the timer so it retries after the
+        // cursor leaves the interactive zone.
+        if let w = window, let contentView = w.contentView {
+            let loc = contentView.convert(w.mouseLocationOutsideOfEventStream, from: nil)
+            if topBar.frame.contains(loc) || controlsContainer.frame.contains(loc) {
+                resetHideTimer()
+                return
+            }
+        }
         controlsVisible = false
         NSAnimationContext.runAnimationGroup { ctx in
             ctx.duration = 0.5
