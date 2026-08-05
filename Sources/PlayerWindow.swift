@@ -854,6 +854,11 @@ class PlayerWindow: NSWindowController, NSWindowDelegate, MPVControllerDelegate,
                 CATransaction.setAnimationDuration(0.3)
                 self.topGradient.opacity = 0.0
                 self.bottomGradient.opacity = 0.0
+                // ponytail: hide overlays after fade so compositor can skip
+                // alpha-0 layers and direct-scanout the Metal framebuffer.
+                CATransaction.setCompletionBlock { [weak self] in
+                    self?.setOverlayHidden(true)
+                }
                 CATransaction.commit()
                 // Hide traffic light buttons with controls
                 self.setTrafficLightsHidden(true)
@@ -1931,6 +1936,10 @@ class PlayerWindow: NSWindowController, NSWindowDelegate, MPVControllerDelegate,
     private func showControls() {
         guard !controlsVisible else { return }
         controlsVisible = true
+        // Unhide overlay layers/views before fade-in. hideControls() hides
+        // them after the fade so the Metal layer can be direct-scanned out
+        // while controls are off (compositor skips hidden layers → idle power).
+        setOverlayHidden(false)
         NSAnimationContext.runAnimationGroup { ctx in
             ctx.duration = 0.3
             controlsContainer.animator().alphaValue = 1.0
@@ -1961,6 +1970,16 @@ class PlayerWindow: NSWindowController, NSWindowDelegate, MPVControllerDelegate,
         CATransaction.setAnimationDuration(0.5)
         topGradient.opacity = 0.0
         bottomGradient.opacity = 0.0
+        // ponytail: hide the overlay layers once the opacity/alpha fade
+        // finishes. Alpha-0 layers still force the WindowServer compositor
+        // to run every frame, which blocks direct scanout of the Metal
+        // framebuffer. isHidden = true lets Core Animation skip them entirely
+        // so the Metal layer is scanned out directly — the main idle-power
+        // win on Apple Silicon. Idempotent if the parallel NSView completion
+        // already hid them.
+        CATransaction.setCompletionBlock { [weak self] in
+            self?.setOverlayHidden(true)
+        }
         CATransaction.commit()
         // Hide traffic light buttons with title bar
         setTrafficLightsHidden(true)
@@ -1978,6 +1997,18 @@ class PlayerWindow: NSWindowController, NSWindowDelegate, MPVControllerDelegate,
         for buttonType: NSWindow.ButtonType in [.closeButton, .miniaturizeButton, .zoomButton] {
             w.standardWindowButton(buttonType)?.isHidden = hidden
         }
+    }
+
+    /// Toggle `isHidden` on the four overlay layers/views (topBar,
+    /// controlsContainer, topGradient, bottomGradient). Called after the
+    /// hide fade completes (and before the show fade starts) so the
+    /// compositor can skip alpha-0 overlays and direct-scanout the Metal
+    /// layer. Idempotent.
+    private func setOverlayHidden(_ hidden: Bool) {
+        topBar.isHidden = hidden
+        controlsContainer.isHidden = hidden
+        topGradient.isHidden = hidden
+        bottomGradient.isHidden = hidden
     }
 
     // ═══════════════════════════════════════════════════════════════════

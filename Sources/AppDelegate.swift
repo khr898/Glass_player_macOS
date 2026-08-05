@@ -117,6 +117,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         #if DEBUG
         AppDelegate.selfCheckHDRGate()
         AppDelegate.selfCheckUpscaleGate()
+        AppDelegate.selfCheckOpenWindowGate()
+        ViewLayer.selfCheckEDRGate()
         #endif
 
         setupMenu()
@@ -206,6 +208,28 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     }
     #endif
 
+    #if DEBUG
+    /// Verifies the "always open in a new window, never replace a playing
+    /// video" invariant. The fullscreen special-case used to replace the
+    /// file in-place — this assert fires if that regression returns.
+    /// Runs in DEBUG.
+    private static func selfCheckOpenWindowGate() {
+        // (hasMedia, isFullscreen, expectedNewWindow)
+        let cases: [(Bool, Bool, Bool)] = [
+            (true,  false, true),   // playing, windowed  → new window
+            (true,  true,  true),   // playing, fullscreen → new window (REGRESSION GUARD)
+            (false, false, false),  // empty windowed  → reuse empty window
+            (false, true,  false),  // empty fullscreen → reuse empty window
+        ]
+        for (hasMedia, isFs, expected) in cases {
+            let actual = AppDelegate.shouldOpenInNewWindow(
+                existingHasMedia: hasMedia, existingIsFullscreen: isFs)
+            assert(actual == expected,
+                   "shouldOpenInNewWindow(hasMedia:\(hasMedia), fs:\(isFs)) = \(actual), expected \(expected)")
+        }
+    }
+    #endif
+
     func application(_ application: NSApplication, open urls: [URL]) {
         fileOpenedExternally = true
         if let url = urls.first {
@@ -260,10 +284,32 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
     // MARK: - File Opening
 
+    /// Pure decision: should opening a file spawn a new player window, or
+    /// reuse the existing (empty) one? Extracted so the invariant
+    /// "never stop an already-playing video" is testable.
+    /// - existingHasMedia: current playerWindow has a media source loaded.
+    /// - existingIsFullscreen: current playerWindow's window is in fullscreen.
+    /// Desired: new window whenever the existing window is playing — even
+    /// fullscreen. Reuse only when the existing window is empty.
+    static func shouldOpenInNewWindow(existingHasMedia: Bool,
+                                       existingIsFullscreen: Bool) -> Bool {
+        // New window whenever the existing window is already playing — even
+        // fullscreen. Reuse only the empty existing window. The fullscreen
+        // special-case that replaced the file in-place was removed: it stopped
+        // an already-playing video, which the "always new window" invariant
+        // forbids. `existingIsFullscreen` is kept on the signature so a future
+        // regression is caught by selfCheckOpenWindowGate.
+        _ = existingIsFullscreen
+        return existingHasMedia
+    }
+
     func openFile(_ path: String) {
         welcomeWindow?.close()
-        // If the current player already has a video loaded, open a new window
-        if let existing = playerWindow, existing.currentMediaSource != nil {
+        let existing = playerWindow
+        let hasMedia = existing?.currentMediaSource != nil
+        let isFs = existing?.window?.styleMask.contains(.fullScreen) ?? false
+        if AppDelegate.shouldOpenInNewWindow(existingHasMedia: hasMedia,
+                                              existingIsFullscreen: isFs) {
             if playerWindows.count >= 10 {
                 let alert = NSAlert()
                 alert.messageText = "Window Limit Exceeded"
@@ -281,17 +327,6 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                 if alert.runModal() == .alertSecondButtonReturn {
                     return
                 }
-            }
-            // When the existing window is fullscreen, load the new file in-place
-            // in that same window. Spawning a new window here would place it on
-            // the fullscreen space (wrong), and the old fix shelled out to
-            // `open -b com.glassplayer.app` to redirect — but that launched a
-            // second GlassPlayer process (appeared as a separate mpv player)
-            // when the running instance was busy. In-place replace avoids both.
-            if let existingWin = existing.window,
-               existingWin.styleMask.contains(.fullScreen) {
-                existing.loadFile(path)
-                return
             }
             let newPlayer = PlayerWindow()
             newPlayer.loadFile(path)

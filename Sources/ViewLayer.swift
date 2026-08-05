@@ -321,8 +321,10 @@ class ViewLayer: CAMetalLayer {
         // framebufferOnly = true: we only render to drawables, never read back
         // (Metal can optimize internal storage for display-only surfaces)
         self.framebufferOnly = true
-        // Enable EDR headroom for HDR content on XDR displays
-        self.wantsExtendedDynamicRangeContent = true
+        // EDR follows HDR content (see edrContentEnabled). Default SDR: off,
+        // so SDR playback enables direct scanout. configureHDR flips this on
+        // when an HDR pipeline activates.
+        self.wantsExtendedDynamicRangeContent = false
         // Display P3 wide gamut colorspace – matches the MacBook Pro's native
         // panel gamut. mpv renders with target-prim=display-p3 so the output
         // is in the P3 gamut with standard gamma, giving maximum color fidelity.
@@ -333,14 +335,39 @@ class ViewLayer: CAMetalLayer {
         }
         self.autoresizingMask = [.layerWidthSizable, .layerHeightSizable]
         self.backgroundColor = NSColor.black.cgColor
-        // Allow 3 drawables in flight to prevent stalls during resize
-        self.maximumDrawableCount = 3
+        // 2 drawables: one presenting, one being rendered into. Enough for a
+        // single-pass video player and one fewer resident framebuffer than 3
+        // (less GPU memory held awake). The drawable-starvation retry path
+        // covers resize transient stalls. Matches the 2 IOSurface buffers
+        // used on low-power devices (see doubleBufferCount).
+        self.maximumDrawableCount = 2
         self.allowsNextDrawableTimeout = true
     }
 
     required init?(coder: NSCoder) {
         fatalError("init(coder:) not implemented")
     }
+
+    #if DEBUG
+    /// Verifies the "EDR follows HDR content" invariant. The init used to
+    /// hard-code wantsExtendedDynamicRangeContent = true and never toggle it,
+    /// which kept the display in EDR for SDR content (blocks direct scanout,
+    /// higher panel power). This assert fires if that regression returns.
+    /// Runs in DEBUG. Called from AppDelegate launch (ViewLayer itself is
+    /// lazy-created only when a file opens, so the check must run earlier).
+    static func selfCheckEDRGate() {
+        // (isHDRActive, expectedEDR)
+        let cases: [(Bool, Bool)] = [
+            (false, false),  // SDR content → EDR off (direct scanout, low power)
+            (true,  true),   // HDR content → EDR on (HDR pipeline + headroom)
+        ]
+        for (hdr, expected) in cases {
+            let actual = ViewLayer.edrContentEnabled(forHDR: hdr)
+            assert(actual == expected,
+                   "edrContentEnabled(forHDR:\(hdr)) = \(actual), expected \(expected)")
+        }
+    }
+    #endif
 
     deinit {
         destroyIOSurface()
@@ -513,6 +540,19 @@ class ViewLayer: CAMetalLayer {
         surfaceHeight = 0
     }
 
+    /// Pure decision: should the CAMetalLayer hold the display in
+    /// Extended Dynamic Range (EDR) mode? EDR must follow actual HDR content
+    /// — keeping it on for SDR forces the WindowServer compositor path every
+    /// frame (no direct scanout) and holds the panel in a higher-power state.
+    /// Extracted so the "EDR follows HDR" invariant is testable.
+    static func edrContentEnabled(forHDR isHDRActive: Bool) -> Bool {
+        // EDR follows HDR content: on only when an HDR pipeline is active.
+        // SDR content leaves the display in SDR mode so the WindowServer can
+        // direct-scanout the Metal layer (no per-frame compositor pass, lower
+        // panel power). The previous always-on EDR blocked both wins.
+        return isHDRActive
+    }
+
     /// Switch HDR/EDR output mode on or off. Recreates the IOSurface/FBO
     /// chain at the new pixel format (RGBA16F vs BGRA8) and swaps the bound
     /// Metal pipeline. Called only at file-load/screen-change boundaries
@@ -527,6 +567,11 @@ class ViewLayer: CAMetalLayer {
         displayLock.lock()
         isHDRActive = enabled
         self.pixelFormat = enabled ? .rgba16Float : .bgra8Unorm
+        // EDR follows HDR: only hold the display in extended dynamic range when
+        // an HDR pipeline is actually active. SDR stays in SDR mode so the
+        // WindowServer can direct-scanout the Metal layer (no compositor pass,
+        // lower panel power). See edrContentEnabled / selfCheckEDRGate.
+        self.wantsExtendedDynamicRangeContent = ViewLayer.edrContentEnabled(forHDR: enabled)
 
         let w = surfaceWidth, h = surfaceHeight
         destroyIOSurface()
