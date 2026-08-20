@@ -2,6 +2,7 @@ import Foundation
 import Dispatch
 import Accelerate
 import Metal
+import MetalFX
 import Cocoa
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -303,4 +304,123 @@ struct UniversalMetalRuntime {
               memFloor ? "YES" : "NO",
               ProcessInfo.processInfo.isLowPowerModeEnabled ? "YES" : "NO")
     }
+
+    // ═══════════════════════════════════════════════════════════════════
+    // MARK: - Metal 4 & MetalFX Capability Detection & Decision Gates
+    // ═══════════════════════════════════════════════════════════════════
+
+    /// Whether Metal 4 core features (macOS 26.0+ on Apple Silicon) are supported.
+    static func supportsMetal4() -> Bool {
+        guard let device = MTLCreateSystemDefaultDevice() else { return false }
+        if #available(macOS 26.0, *) {
+            return device.supportsFamily(.apple9) || device.supportsFamily(.apple8) || device.supportsFamily(.apple7)
+        }
+        return false
+    }
+
+    /// Whether MetalFX Spatial Super-Resolution is supported on this GPU.
+    static func supportsMetalFXSpatial() -> Bool {
+        guard let device = MTLCreateSystemDefaultDevice() else { return false }
+        return MTLFXSpatialScalerDescriptor.supportsDevice(device)
+    }
+
+    /// Whether MetalFX Temporal Super-Resolution is supported on this GPU.
+    static func supportsMetalFXTemporal() -> Bool {
+        guard let device = MTLCreateSystemDefaultDevice() else { return false }
+        return MTLFXTemporalScalerDescriptor.supportsDevice(device)
+    }
+
+    /// Whether Metal 4 / MetalFX Frame Interpolation is supported on this device.
+    static func supportsMetalFXFrameInterpolation() -> Bool {
+        guard let device = MTLCreateSystemDefaultDevice() else { return false }
+        if #available(macOS 26.0, *) {
+            return device.supportsFamily(.apple7) || device.supportsFamily(.apple8) || device.supportsFamily(.apple9)
+        }
+        return false
+    }
+
+    /// Whether Metal 4 Neural / Tensor shader acceleration is supported.
+    static func supportsNeuralTensorShaders() -> Bool {
+        guard let device = MTLCreateSystemDefaultDevice() else { return false }
+        if #available(macOS 26.0, *) {
+            return device.supportsFamily(.apple8) || device.supportsFamily(.apple9)
+        }
+        return false
+    }
+
+    /// Decision function: should MetalFX Super-Resolution be applied for the given parameters?
+    static func shouldApplyMetalFXSuperResolution(
+        mode: String,
+        sourceWidth: Int64,
+        sourceHeight: Int64,
+        targetWidth: Int,
+        targetHeight: Int,
+        isDeviceSupported: Bool
+    ) -> Bool {
+        guard isDeviceSupported, sourceWidth > 0, sourceHeight > 0, targetWidth > 0, targetHeight > 0 else {
+            return false
+        }
+        let lowerMode = mode.lowercased()
+        switch lowerMode {
+        case "off":
+            return false
+        case "metalfx_spatial", "metalfx_temporal":
+            return true
+        case "auto":
+            return targetWidth > Int(sourceWidth) || targetHeight > Int(sourceHeight)
+        default:
+            return false
+        }
+    }
+
+    /// Decision function: should Frame Interpolation be applied?
+    static func shouldApplyFrameInterpolation(
+        mode: String,
+        sourceFPS: Double,
+        isLowPowerMode: Bool,
+        isDeviceSupported: Bool
+    ) -> Bool {
+        guard isDeviceSupported, !isLowPowerMode, sourceFPS > 0 && sourceFPS < 100 else {
+            return false
+        }
+        let lowerMode = mode.lowercased()
+        switch lowerMode {
+        case "off":
+            return false
+        case "2x", "match_display":
+            return true
+        default:
+            return false
+        }
+    }
+
+    /// Compute effective output frame rate after interpolation.
+    static func effectiveInterpolatedFPS(
+        sourceFPS: Double,
+        mode: String,
+        displayRefreshRate: Double
+    ) -> Double {
+        guard sourceFPS > 0 else { return 0 }
+        let lowerMode = mode.lowercased()
+        switch lowerMode {
+        case "2x":
+            return sourceFPS * 2.0
+        case "match_display":
+            return displayRefreshRate > 0 ? displayRefreshRate : sourceFPS * 2.0
+        default:
+            return sourceFPS
+        }
+    }
+
+    /// Decision function: should AI Denoise / artifact reduction be applied?
+    static func shouldApplyAIDenoise(
+        mode: String,
+        isLowPowerMode: Bool,
+        isDeviceSupported: Bool
+    ) -> Bool {
+        guard isDeviceSupported, !isLowPowerMode else { return false }
+        let lowerMode = mode.lowercased()
+        return lowerMode == "subtle" || lowerMode == "high"
+    }
 }
+

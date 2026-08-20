@@ -75,6 +75,11 @@ struct FormatBadges {
     var isHDR10: Bool = false
     var isHLG: Bool = false
     var isDolbyAtmos: Bool = false
+    var isProResRAW: Bool = false
+    var isMetalFXActive: Bool = false
+    var metalFXMode: String? = nil
+    var isFrameInterpolationActive: Bool = false
+    var interpolatedFPS: Double? = nil
     var channelLabel: String? = nil   // "5.1", "7.1", "Stereo"
     var resolution: String? = nil     // "4K", "1080p", "720p"
 }
@@ -751,6 +756,19 @@ class MPVController {
         return "\(h)p"
     }
 
+    /// Detect whether video stream is Apple ProRes RAW (hardware decoded on Apple Silicon via VideoToolbox / FFmpeg 9).
+    static func detectProResRAW(codec: String, pixelFormat: String) -> Bool {
+        let c = codec.lowercased()
+        let p = pixelFormat.lowercased()
+        if c.contains("prores_raw") || c.contains("prores raw") || c.contains("apv") {
+            return true
+        }
+        if p.contains("prores_raw") || p.contains("apv") {
+            return true
+        }
+        return false
+    }
+
     /// Detect format badges from current media properties.
     /// Mimics Apple TV / Infuse format badge detection.
     func getFormatBadges() -> FormatBadges {
@@ -760,6 +778,18 @@ class MPVController {
         // ── Resolution badge ──
         if info.width > 0 && info.height > 0 {
             badges.resolution = formatResolution(w: info.width, h: info.height)
+        }
+
+        // ── Apple ProRes RAW detection ──
+        if Self.detectProResRAW(codec: info.videoCodec, pixelFormat: info.pixelFormat) {
+            badges.isProResRAW = true
+        } else {
+            for track in tracks where track.type == "video" {
+                if let codec = track.codec, Self.detectProResRAW(codec: codec, pixelFormat: "") {
+                    badges.isProResRAW = true
+                    break
+                }
+            }
         }
 
         // ── HDR / Dolby Vision detection ──

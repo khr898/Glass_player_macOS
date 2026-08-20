@@ -1267,6 +1267,9 @@ class PlayerWindow: NSWindowController, NSWindowDelegate, MPVControllerDelegate,
         let rowH: CGFloat = 18
         let sectionGap: CGFloat = 10
 
+        let metalFXStatus = videoView.videoLayer.metalFXStatusString
+        let fiStatus = videoView.videoLayer.frameInterpolationStatusString
+
         // Build sections
         let sections: [(String, [(String, String)])] = [
             ("FILE", [
@@ -1282,6 +1285,11 @@ class PlayerWindow: NSWindowController, NSWindowDelegate, MPVControllerDelegate,
                 ("Bitrate", formatBitrate(info.videoBitrate)),
                 ("Pixel Format", info.pixelFormat),
                 ("HW Decode", info.hwdec.isEmpty ? "none" : info.hwdec),
+                ("ProRes RAW", currentBadges?.isProResRAW == true ? "Active (Hardware Decoded)" : "No"),
+            ]),
+            ("METAL 4 & AI", [
+                ("Super-Resolution", metalFXStatus),
+                ("Frame Sync", fiStatus),
             ]),
             ("AUDIO", [
                 ("Codec", info.audioCodec),
@@ -1412,7 +1420,7 @@ class PlayerWindow: NSWindowController, NSWindowDelegate, MPVControllerDelegate,
     // compact rounded-rect pills with white text.
     // ═══════════════════════════════════════════════════════════════════
 
-    private func updateFormatBadges() {
+    func updateFormatBadges() {
         // ponytail: getFormatBadges + getVideoInfo do blocking mpv_get_property
         // calls; on the main thread during file load they contend mpv's core
         // lock and hang the UI (same bug class as updateNowPlayingInfo — the
@@ -1436,6 +1444,12 @@ class PlayerWindow: NSWindowController, NSWindowDelegate, MPVControllerDelegate,
             view.removeFromSuperview()
         }
 
+        // ── Apple ProRes RAW badge ──
+        if badges.isProResRAW {
+            badgeStack.addArrangedSubview(makeFormatBadge("PRORES RAW",
+                bg: NSColor(red: 0.95, green: 0.45, blue: 0.15, alpha: 0.9)))
+        }
+
         // ── Video format badges ──
         if badges.isDolbyVision {
             badgeStack.addArrangedSubview(makeDolbyBadge("VISION"))
@@ -1445,6 +1459,23 @@ class PlayerWindow: NSWindowController, NSWindowDelegate, MPVControllerDelegate,
         } else if badges.isHLG {
             badgeStack.addArrangedSubview(makeFormatBadge("HLG",
                 bg: NSColor(red: 0.55, green: 0.75, blue: 0.25, alpha: 0.9)))
+        }
+
+        // ── MetalFX Super-Resolution badge ──
+        if videoView.videoLayer.currentMetalFXMode != "off" {
+            badgeStack.addArrangedSubview(makeFormatBadge("MetalFX",
+                bg: NSColor(red: 0.15, green: 0.55, blue: 0.95, alpha: 0.9)))
+        }
+
+        // ── Frame Interpolation badge ──
+        if videoView.videoLayer.currentFrameInterpolationMode != "off" {
+            let effFPS = UniversalMetalRuntime.effectiveInterpolatedFPS(
+                sourceFPS: info.fps,
+                mode: videoView.videoLayer.currentFrameInterpolationMode,
+                displayRefreshRate: 120.0
+            )
+            badgeStack.addArrangedSubview(makeFormatBadge(String(format: "%.0f FPS", effFPS),
+                bg: NSColor(red: 0.2, green: 0.75, blue: 0.45, alpha: 0.9)))
         }
 
         // ── Resolution badge ──

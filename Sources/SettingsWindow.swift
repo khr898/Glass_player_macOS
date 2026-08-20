@@ -151,6 +151,7 @@ class SettingsWindow: NSWindowController, NSTableViewDelegate, NSTableViewDataSo
             Section(title: "Subtitles",     icon: "captions.bubble",    builder: { [unowned self] in buildSubtitlesSection() }),
             Section(title: "Network",       icon: "network",            builder: { [unowned self] in buildNetworkSection() }),
             Section(title: "Scaling",       icon: "arrow.up.left.and.arrow.down.right", builder: { [unowned self] in buildScalingSection() }),
+            Section(title: "Metal 4 & AI",  icon: "cpu",                builder: { [unowned self] in buildMetal4Section() }),
             Section(title: "Color",         icon: "paintpalette",       builder: { [unowned self] in buildColorSection() }),
             Section(title: "Anime4K",       icon: "sparkles",           builder: { [unowned self] in buildAnime4KSection() }),
             Section(title: "Cache & Cleanup", icon: "trash",            builder: { [unowned self] in buildCleanupSection() }),
@@ -804,6 +805,74 @@ class SettingsWindow: NSWindowController, NSTableViewDelegate, NSTableViewDataSo
     }
 
     // ═══════════════════════════════════════════════════════════════════
+    // MARK: - Section: Metal 4 & AI Processing
+    // ═══════════════════════════════════════════════════════════════════
+
+    private func buildMetal4Section() -> NSView {
+        let scroll = makeScrollView()
+        let container = scroll.documentView!
+
+        var views: [NSView] = []
+        views.append(makeSectionHeader("Metal 4 & AI Processing"))
+
+        let m4Supp = UniversalMetalRuntime.supportsMetal4()
+        let mfxSpatialSupp = UniversalMetalRuntime.supportsMetalFXSpatial()
+        let mfxTemporalSupp = UniversalMetalRuntime.supportsMetalFXTemporal()
+        let fiSupp = UniversalMetalRuntime.supportsMetalFXFrameInterpolation()
+        let neuralSupp = UniversalMetalRuntime.supportsNeuralTensorShaders()
+
+        let hwStatusText = "Hardware Acceleration Status:\n" +
+            "• Metal 4 Core: \(m4Supp ? "Supported ✓" : "macOS 26+ / M1+ Required")\n" +
+            "• MetalFX Spatial Super-Resolution: \(mfxSpatialSupp ? "Supported ✓" : "Unsupported")\n" +
+            "• MetalFX Temporal Super-Resolution: \(mfxTemporalSupp ? "Supported ✓" : "Unsupported")\n" +
+            "• Frame Interpolation (ProMotion): \(fiSupp ? "Supported ✓" : "Unsupported")\n" +
+            "• Neural Tensor Shaders: \(neuralSupp ? "Supported ✓" : "Unsupported")"
+
+        views.append(makeDescriptionLabel(
+            "Harness Apple Silicon GPU and Neural Accelerators for hardware-accelerated super-resolution, " +
+            "intermediate frame interpolation, and real-time AI image enhancement."
+        ))
+        views.append(makeDescriptionLabel(hwStatusText))
+
+        views.append(makeSectionHeader("Super-Resolution (Upscaling)"))
+        views.append(makePopUpRow(
+            title: "Super-Resolution Scaler",
+            key: "metalFXSuperResolution",
+            options: ["auto", "metalfx_spatial", "metalfx_temporal", "off"],
+            defaultValue: "auto",
+            displayOptions: ["Auto (MetalFX on upscale)", "MetalFX Spatial", "MetalFX Temporal", "Off (Standard GPU Scaler)"],
+            help: "MetalFX hardware upscaling uses Apple Silicon neural/GPU acceleration to scale 480p/720p/1080p to 4K displays."
+        ))
+
+        views.append(makeSectionHeader("Frame Interpolation"))
+        views.append(makePopUpRow(
+            title: "Frame Interpolation Mode",
+            key: "metalFXFrameInterpolation",
+            options: ["off", "2x", "match_display"],
+            defaultValue: "off",
+            displayOptions: ["Off (Default)", "2× Frame Rate (e.g. 24 → 48 FPS)", "Match Display Refresh (e.g. 120Hz ProMotion)"],
+            help: "Synthesizes intermediate frames to double or match the display refresh rate for ultra-smooth video playback."
+        ))
+
+        views.append(makeSectionHeader("AI Denoise & Enhancement"))
+        views.append(makePopUpRow(
+            title: "AI Video Denoise",
+            key: "aiDenoise",
+            options: ["off", "subtle", "high"],
+            defaultValue: "off",
+            displayOptions: ["Off (Default)", "Subtle Denoise", "High Artifact Reduction"],
+            help: "Real-time neural network pass to reduce video compression noise and artifacts."
+        ))
+
+        views.append(makeRestoreDefaultsButton(keys: [
+            "metalFXSuperResolution", "metalFXFrameInterpolation", "aiDenoise"
+        ]))
+
+        addViewsToContainer(container, views: views)
+        return scroll
+    }
+
+    // ═══════════════════════════════════════════════════════════════════
     // MARK: - Section: Color / HDR
     // ═══════════════════════════════════════════════════════════════════
 
@@ -1218,6 +1287,12 @@ class SettingsWindow: NSWindowController, NSTableViewDelegate, NSTableViewDataSo
             // Applied live to every open player window's mpv. No quality change;
             // only frame-pacing power profile (audio-sync vs display-resample).
             for pw in appDelegate.playerWindows { pw.mpv.applyBatterySaverMode() }
+            return
+        case "metalFXSuperResolution", "metalFXFrameInterpolation", "aiDenoise":
+            for pw in appDelegate.playerWindows {
+                pw.videoView.videoLayer.update(force: true)
+                pw.updateFormatBadges()
+            }
             return
         case "pauseOnFocusLoss", "windowResize", "defaultSpeed",
              "showWelcome", "quitWhenAllClosed":

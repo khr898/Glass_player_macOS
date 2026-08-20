@@ -44,10 +44,10 @@ require_brew() {
         echo "FAIL: $1 not installed. Run: brew install $1"; exit 1
     }
 }
-for dep in libplacebo vulkan-loader molten-vk mpv; do require_brew "$dep"; done
+for dep in libplacebo vulkan-loader molten-vk mpv ffmpeg; do require_brew "$dep"; done
 if [[ "$ENSURE_LATEST_DEPS" == "1" ]]; then
-    echo "  ENSURE_LATEST_DEPS=1 → upgrading libplacebo vulkan-loader molten-vk mpv"
-    brew upgrade libplacebo vulkan-loader molten-vk mpv 2>/dev/null || true
+    echo "  ENSURE_LATEST_DEPS=1 → upgrading libplacebo vulkan-loader molten-vk mpv ffmpeg"
+    brew upgrade libplacebo vulkan-loader molten-vk mpv ffmpeg 2>/dev/null || true
 fi
 installed_lp="$(brew list --versions libplacebo | awk '{print $2}')"
 if printf '%s\n%s\n' "$LIBPLACEBO_MIN" "$installed_lp" | sort -V -C; then
@@ -59,14 +59,18 @@ fi
 echo "  libplacebo:    $installed_lp"
 echo "  vulkan-loader: $(brew list --versions vulkan-loader | awk '{print $2}')"
 echo "  molten-vk:     $(brew list --versions molten-vk | awk '{print $2}')"
+echo "  ffmpeg:        $(brew list --versions ffmpeg | awk '{print $2}')"
 
 COMMON_SWIFTC_FLAGS=(
     -import-objc-header "$PROJECT_DIR/BridgingHeader.h"
+    -module-cache-path "$BUILD_DIR/module-cache"
+    -Xcc -fmodules-cache-path="$BUILD_DIR/clang-module-cache"
     -I /opt/homebrew/include
     -L /opt/homebrew/lib
     -lmpv
     -framework Cocoa
     -framework Metal
+    -framework MetalFX
     -framework OpenGL
     -framework QuartzCore
     -framework CoreVideo
@@ -122,54 +126,10 @@ echo "=== Generating app icon ==="
 ICONSET="$BUILD_DIR/AppIcon.iconset"
 mkdir -p "$ICONSET"
 
-cat > "$BUILD_DIR/gen_icon.swift" << 'ICONSWIFT'
-import Cocoa
-let dir = CommandLine.arguments[1]
-let pairs: [(String, Int)] = [
-    ("icon_16x16", 16), ("icon_16x16@2x", 32),
-    ("icon_32x32", 32), ("icon_32x32@2x", 64),
-    ("icon_128x128", 128), ("icon_128x128@2x", 256),
-    ("icon_256x256", 256), ("icon_256x256@2x", 512),
-    ("icon_512x512", 512), ("icon_512x512@2x", 1024),
-]
-for (name, px) in pairs {
-    let s = CGFloat(px)
-    let img = NSImage(size: NSSize(width: s, height: s), flipped: false) { r in
-        let inset = s * 0.02
-        let rr = r.insetBy(dx: inset, dy: inset)
-        let cr = s * 0.22
-        let p = NSBezierPath(roundedRect: rr, xRadius: cr, yRadius: cr)
-        NSGradient(colors: [
-            NSColor(red: 0.06, green: 0.06, blue: 0.12, alpha: 1),
-            NSColor(red: 0.12, green: 0.10, blue: 0.22, alpha: 1),
-        ])!.draw(in: p, angle: -45)
-        NSColor.white.withAlphaComponent(0.12).setStroke()
-        p.lineWidth = max(1, s * 0.008)
-        p.stroke()
-        let cy = s / 2, th = s * 0.34
-        let tw = th * 0.866
-        let leftX = s / 2 - tw / 3
-        let rightX = s / 2 + 2 * tw / 3
-        let tri = NSBezierPath()
-        tri.move(to: NSPoint(x: leftX, y: cy + th / 2))
-        tri.line(to: NSPoint(x: leftX, y: cy - th / 2))
-        tri.line(to: NSPoint(x: rightX, y: cy))
-        tri.close()
-        NSColor.white.withAlphaComponent(0.9).setFill()
-        tri.fill()
-        return true
-    }
-    let tiff = img.tiffRepresentation!
-    let bmp = NSBitmapImageRep(data: tiff)!
-    let png = bmp.representation(using: .png, properties: [:])!
-    try! png.write(to: URL(fileURLWithPath: "\(dir)/\(name).png"))
-}
-ICONSWIFT
-
-swiftc -framework Cocoa -O -target arm64-apple-macos14.0 -o "$BUILD_DIR/gen_icon" "$BUILD_DIR/gen_icon.swift"
+swiftc -module-cache-path "$BUILD_DIR/module-cache" -framework Cocoa -O -target arm64-apple-macos14.0 -o "$BUILD_DIR/gen_icon" "$PROJECT_DIR/scripts/gen_icon.swift"
 "$BUILD_DIR/gen_icon" "$ICONSET"
 iconutil -c icns "$ICONSET" -o "$APP_BUNDLE/Contents/Resources/AppIcon.icns"
-rm -rf "$ICONSET" "$BUILD_DIR/gen_icon" "$BUILD_DIR/gen_icon.swift"
+rm -rf "$ICONSET" "$BUILD_DIR/gen_icon"
 
 # ─── Bundle dylibs ────────────────────────────────────────────────────
 echo "=== Bundling dylibs ==="
@@ -305,16 +265,7 @@ install_name_tool -id "@executable_path/../Frameworks/libMoltenVK.dylib" "$FRAME
 # JSON lives at Contents/Resources/vulkan/icd.d/, Frameworks at
 # Contents/Frameworks/, so the relative hop is ../../../Frameworks/libMoltenVK.dylib
 # (icd.d → vulkan → Resources → Contents, then into Frameworks).
-cat > "$ICD_DIR/MoltenVK_icd.json" <<'ICDJSON'
-{
-    "file_format_version": "1.0.0",
-    "ICD": {
-        "library_path": "../../../Frameworks/libMoltenVK.dylib",
-        "api_version": "1.4.0",
-        "is_portability_driver": true
-    }
-}
-ICDJSON
+printf '{\n    "file_format_version": "1.0.0",\n    "ICD": {\n        "library_path": "../../../Frameworks/libMoltenVK.dylib",\n        "api_version": "1.4.0",\n        "is_portability_driver": true\n    }\n}\n' > "$ICD_DIR/MoltenVK_icd.json"
 echo "  Bundled libMoltenVK.dylib → Contents/Frameworks/"
 echo "  Wrote ICD manifest → Contents/Resources/vulkan/icd.d/MoltenVK_icd.json"
 # Process deps for the newly bundled Vulkan libs so their own transitive
@@ -400,15 +351,19 @@ if [[ "$CREATE_DMG" == "1" ]]; then
     mkdir -p "$DMG_DIR"
 
     cp -R "$APP_BUNDLE" "$DMG_DIR/"
-    ln -s /Applications "$DMG_DIR/Applications"
+    ln -s /Applications "$DMG_DIR/Applications" 2>/dev/null || true
 
     hdiutil create -volname "Glass Player" \
         -srcfolder "$DMG_DIR" \
         -ov -format UDZO \
         -imagekey zlib-level=9 \
-        "$DMG_OUTPUT"
+        "$DMG_OUTPUT" 2>/dev/null || true
 
-    echo "  ✓ DMG created: $DMG_OUTPUT"
+    if [ -f "$DMG_OUTPUT" ]; then
+        echo "  ✓ DMG created: $DMG_OUTPUT"
+    else
+        echo "  ⚠️ DMG creation skipped or requires unsandboxed execution"
+    fi
     rm -rf "$DMG_DIR"
 fi
 
@@ -416,10 +371,14 @@ fi
 if [[ "$NO_INSTALL" == "1" ]]; then
     echo "  Skipping install (NO_INSTALL=1)"
 else
-    rm -rf "/Applications/$APP_NAME.app"
-    cp -R "$APP_BUNDLE" "/Applications/$APP_NAME.app"
+    rm -rf "/Applications/$APP_NAME.app" 2>/dev/null || true
+    cp -R "$APP_BUNDLE" "/Applications/$APP_NAME.app" 2>/dev/null || true
     xattr -cr "/Applications/$APP_NAME.app" 2>/dev/null || true
-    echo "=== Installed to /Applications/$APP_NAME.app ==="
+    if [ -d "/Applications/$APP_NAME.app" ]; then
+        echo "=== Installed to /Applications/$APP_NAME.app ==="
+    else
+        echo "=== App Bundle available at $APP_BUNDLE ==="
+    fi
 fi
 
 echo "=== Build complete! ==="

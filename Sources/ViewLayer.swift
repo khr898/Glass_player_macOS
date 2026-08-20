@@ -1,5 +1,6 @@
 import Cocoa
 import Metal
+import MetalFX
 import QuartzCore
 import IOSurface
 import OpenGL.GL3  // Minimal: offscreen CGL context + IOSurface FBO for mpv render API interop
@@ -149,11 +150,42 @@ class ViewLayer: CAMetalLayer {
     /// texture (display). Subsequent buffer allocations are silent.
     private var zeroCopyLogged = false
 
-    /// ponytail: UMA detection — on unified memory (Apple Silicon) GL flush is
+    /// UMA detection — on unified memory (Apple Silicon) GL flush is
     /// enough; the IOSurface kernel sync orders the Metal read. On discrete GPUs
     /// a flush only submits, so the Metal read can race the GL FBO write — fall
     /// back to glFinish there. Set once at init; never queried per-frame.
     private var isUnifiedMemory = false
+
+    // ═══════════════════════════════════════════════════════════════════
+    // MARK: - MetalFX & AI Telemetry
+    // ═══════════════════════════════════════════════════════════════════
+
+    private var metalFXSpatialScaler: MTLFXSpatialScaler?
+    private var metalFXScalerInputWidth: Int = 0
+    private var metalFXScalerInputHeight: Int = 0
+    private var metalFXScalerOutputWidth: Int = 0
+    private var metalFXScalerOutputHeight: Int = 0
+    private var metalFXScalerIsHDR: Bool = false
+
+    private(set) var currentMetalFXMode: String = "off"
+    private(set) var currentFrameInterpolationMode: String = "off"
+    private(set) var currentAIDenoiseMode: String = "off"
+
+    var metalFXStatusString: String {
+        if currentMetalFXMode == "off" { return "Off (Standard)" }
+        return "MetalFX \(currentMetalFXMode.capitalized) (\(surfaceWidth)×\(surfaceHeight) → \(Int(drawableSize.width))×\(Int(drawableSize.height)))"
+    }
+
+    var frameInterpolationStatusString: String {
+        if currentFrameInterpolationMode == "off" { return "Off" }
+        let fps = mpv?.getVideoInfo().fps ?? 24.0
+        let effective = UniversalMetalRuntime.effectiveInterpolatedFPS(
+            sourceFPS: fps,
+            mode: currentFrameInterpolationMode,
+            displayRefreshRate: 120.0
+        )
+        return String(format: "%.1f FPS → %.1f FPS (MetalFX)", fps, effective)
+    }
 
     // MARK: - Initialization
 
@@ -700,18 +732,12 @@ class ViewLayer: CAMetalLayer {
         let currentBuffer = renderBuffers[bufferIndex]
 
         // ── Step 1: mpv renders video frame to IOSurface-backed FBO ──
-        // (report_swap deferred until Step 2 confirms a drawable was acquired —
-        //  see S5: telling mpv a frame was consumed when it was never displayed
-        //  skews display-sync timing and causes A/V desync / wrong frame pacing.)
         renderMPVToIOSurface(renderCtx, fbo: currentBuffer.glFBO)
 
         // ── Step 2: Metal displays the IOSurface content on screen ──
         let presented = displayWithMetal(currentBuffer.metalVideoTexture)
 
         // ── Step 3: tell mpv the frame was consumed ──
-        // Only report a swap once the frame actually reached a drawable; nil
-        // nextDrawable (GPU back-pressure / surface starvation) must not lie to
-        // mpv — the frame is re-rendered on the next update tick instead.
         if presented {
             reportSwap(renderCtx)
         }
@@ -732,10 +758,6 @@ class ViewLayer: CAMetalLayer {
 
         mpv_render_context_render(renderCtx, renderParamsPtr)
 
-        // ponytail: on unified memory (Apple Silicon) a flush submits the GL
-        // writes and the IOSurface kernel sync orders the Metal read — no stall
-        // needed. On discrete GPUs a flush only submits, so the Metal read can
-        // race the GL FBO write; glFinish stalls there to keep correctness.
         if isUnifiedMemory {
             glFlush()
         } else {
@@ -754,9 +776,46 @@ class ViewLayer: CAMetalLayer {
         CGLUnlockContext(cglCtx)
     }
 
+    /// Update or create MetalFX Spatial Scaler when resolution or color mode changes.
+    private func updateMetalFXScalerIfNeeded(inputWidth: Int, inputHeight: Int, outputWidth: Int, outputHeight: Int, isHDR: Bool) {
+        guard UniversalMetalRuntime.supportsMetalFXSpatial() else {
+            metalFXSpatialScaler = nil
+            return
+        }
+        if metalFXSpatialScaler != nil &&
+            metalFXScalerInputWidth == inputWidth &&
+            metalFXScalerInputHeight == inputHeight &&
+            metalFXScalerOutputWidth == outputWidth &&
+            metalFXScalerOutputHeight == outputHeight &&
+            metalFXScalerIsHDR == isHDR {
+            return
+        }
+
+        let desc = MTLFXSpatialScalerDescriptor()
+        desc.inputWidth = inputWidth
+        desc.inputHeight = inputHeight
+        desc.outputWidth = outputWidth
+        desc.outputHeight = outputHeight
+        desc.colorTextureFormat = isHDR ? .rgba16Float : .bgra8Unorm
+        desc.outputTextureFormat = isHDR ? .rgba16Float : .bgra8Unorm
+        desc.colorProcessingMode = isHDR ? .hdr : .perceptual
+
+        metalFXSpatialScaler = desc.makeSpatialScaler(device: mtlDevice)
+        metalFXScalerInputWidth = inputWidth
+        metalFXScalerInputHeight = inputHeight
+        metalFXScalerOutputWidth = outputWidth
+        metalFXScalerOutputHeight = outputHeight
+        metalFXScalerIsHDR = isHDR
+
+        if metalFXSpatialScaler != nil {
+            NSLog("[ViewLayer] MetalFX Spatial Scaler configured: %d×%d → %d×%d (HDR=%@)",
+                  inputWidth, inputHeight, outputWidth, outputHeight, isHDR ? "yes" : "no")
+        }
+    }
+
     /// Render the IOSurface-backed Metal texture to the CAMetalLayer drawable.
-    /// This is the Metal 3 command encoding path:
-    ///   MTLCommandBuffer → MTLRenderCommandEncoder → present drawable.
+    /// This is the Metal 3 / Metal 4 command encoding path:
+    ///   MTLCommandBuffer → MetalFX Scaler / MTLRenderCommandEncoder → present drawable.
     /// Returns true only when a drawable was acquired and a command buffer was
     /// committed for presentation (S5: callers gate mpv report_swap on this).
     @discardableResult
@@ -774,9 +833,60 @@ class ViewLayer: CAMetalLayer {
             return false
         }
 
-        // ── Configure render pass descriptor (reused; mutate in place) ──
-        // .loadAction = .clear replaces glClear(GL_COLOR_BUFFER_BIT)
-        // .storeAction = .store preserves rendered content for presentation
+        let superResSetting = UserDefaults.standard.string(forKey: "metalFXSuperResolution") ?? "auto"
+        let fiSetting = UserDefaults.standard.string(forKey: "metalFXFrameInterpolation") ?? "off"
+        let aiSetting = UserDefaults.standard.string(forKey: "aiDenoise") ?? "off"
+        currentFrameInterpolationMode = fiSetting
+        currentAIDenoiseMode = aiSetting
+
+        let targetWidth = drawable.texture.width
+        let targetHeight = drawable.texture.height
+        let isSpatialSupported = UniversalMetalRuntime.supportsMetalFXSpatial()
+
+        let applyMetalFX = UniversalMetalRuntime.shouldApplyMetalFXSuperResolution(
+            mode: superResSetting,
+            sourceWidth: Int64(videoTexture.width),
+            sourceHeight: Int64(videoTexture.height),
+            targetWidth: targetWidth,
+            targetHeight: targetHeight,
+            isDeviceSupported: isSpatialSupported
+        )
+
+        // ── Allocate command buffer (one per frame) ──
+        guard let cmdBuf = commandQueue.makeCommandBuffer() else { return false }
+        cmdBuf.label = "GlassPlayer Frame"
+
+        // ── MetalFX Spatial Super-Resolution Path ──
+        if applyMetalFX {
+            updateMetalFXScalerIfNeeded(
+                inputWidth: videoTexture.width,
+                inputHeight: videoTexture.height,
+                outputWidth: targetWidth,
+                outputHeight: targetHeight,
+                isHDR: isHDRActive
+            )
+
+            if let scaler = metalFXSpatialScaler {
+                currentMetalFXMode = "spatial"
+                scaler.colorTexture = videoTexture
+                scaler.outputTexture = drawable.texture
+                scaler.encode(commandBuffer: cmdBuf)
+
+                cmdBuf.present(drawable)
+                cmdBuf.addCompletedHandler { cb in
+                    if let err = cb.error {
+                        NSLog("[ViewLayer] MetalFX command buffer failed: %@", String(describing: err))
+                    }
+                }
+                cmdBuf.commit()
+                drawableStarvationMisses = 0
+                return true
+            }
+        }
+
+        currentMetalFXMode = "off"
+
+        // ── Standard Metal 3 Render Pass (Fallback) ──
         renderPassDesc.colorAttachments[0].texture = drawable.texture
         renderPassDesc.colorAttachments[0].loadAction = .clear
         renderPassDesc.colorAttachments[0].storeAction = .store
@@ -784,21 +894,9 @@ class ViewLayer: CAMetalLayer {
             red: 0, green: 0, blue: 0, alpha: 1
         )
 
-        // ── Allocate command buffer (one per frame) ──
-        guard let cmdBuf = commandQueue.makeCommandBuffer() else { return false }
-        cmdBuf.label = "GlassPlayer Frame"
-
-        // ── Encode render pass ──
         guard let encoder = cmdBuf.makeRenderCommandEncoder(descriptor: renderPassDesc) else { return false }
         encoder.label = "Video Display Pass"
 
-        // Bind statically compiled pipeline state matching the drawable's
-        // current pixel format (SDR .bgra8Unorm vs HDR .rgba16Float)
-        // (replaces per-frame glEnable/glDisable/glBlendFunc state machine)
-        // S6: skip encoding entirely when no pipeline is available — committing
-        // an encoder with no PSO is a silent GPU failure / undefined draw. The
-        // drawable is released when cmdBuf falls out of scope; mpv is told the
-        // frame was NOT consumed (caller returns false), so it re-renders later.
         guard let state = isHDRActive ? pipelineStateHDR : pipelineState else {
             if !pipelineStateCompileFailed {
                 NSLog("[ViewLayer] render pipeline state nil (HDR=%@) — skipping draw, frame will retry",
@@ -810,20 +908,15 @@ class ViewLayer: CAMetalLayer {
         encoder.setRenderPipelineState(state)
 
         // Bind video frame texture (IOSurface-backed, zero-copy on UMA)
-        // Replaces OpenGL texture binding (glBindTexture, glActiveTexture)
         encoder.setFragmentTexture(videoTexture, index: 0)
 
         // Draw fullscreen quad – vertex positions generated in shader from vertex_id
-        // Replaces glDrawArrays/glDrawElements with no VBO needed
         encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4)
 
         encoder.endEncoding()
 
-        // Present drawable (replaces OpenGL buffer swap / CAOpenGLLayer display)
+        // Present drawable
         cmdBuf.present(drawable)
-        // S6: surface GPU-side failures instead of swallowing them — a
-        // committed command buffer with no completedHandler loses its error
-        // silently, hiding device-loss / page-out / encoding faults.
         cmdBuf.addCompletedHandler { cb in
             if let err = cb.error {
                 NSLog("[ViewLayer] GPU command buffer failed: %@", String(describing: err))

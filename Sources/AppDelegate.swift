@@ -109,6 +109,10 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             // Shaders
             "defaultShaderPreset": "Off",
             "autoApplyShaders": false,
+            // Metal 4 & AI Processing
+            "metalFXSuperResolution": "auto",
+            "metalFXFrameInterpolation": "off",
+            "aiDenoise": "off",
         ])
 
         // Log hardware profile for diagnostics (Phase 1: Universal Silicon)
@@ -118,6 +122,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         AppDelegate.selfCheckHDRGate()
         AppDelegate.selfCheckUpscaleGate()
         AppDelegate.selfCheckOpenWindowGate()
+        AppDelegate.selfCheckMetal4Gates()
         ViewLayer.selfCheckEDRGate()
         #endif
 
@@ -227,6 +232,50 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             assert(actual == expected,
                    "shouldOpenInNewWindow(hasMedia:\(hasMedia), fs:\(isFs)) = \(actual), expected \(expected)")
         }
+    }
+
+    /// Verifies Metal 4, MetalFX, Frame Interpolation, AI Denoise, and ProRes RAW decision gates.
+    /// Runs in DEBUG.
+    private static func selfCheckMetal4Gates() {
+        // Super Resolution Gate
+        assert(UniversalMetalRuntime.shouldApplyMetalFXSuperResolution(
+            mode: "auto", sourceWidth: 1920, sourceHeight: 1080, targetWidth: 3840, targetHeight: 2160, isDeviceSupported: true) == true)
+        assert(UniversalMetalRuntime.shouldApplyMetalFXSuperResolution(
+            mode: "auto", sourceWidth: 3840, sourceHeight: 2160, targetWidth: 3840, targetHeight: 2160, isDeviceSupported: true) == false)
+        assert(UniversalMetalRuntime.shouldApplyMetalFXSuperResolution(
+            mode: "off", sourceWidth: 1920, sourceHeight: 1080, targetWidth: 3840, targetHeight: 2160, isDeviceSupported: true) == false)
+        assert(UniversalMetalRuntime.shouldApplyMetalFXSuperResolution(
+            mode: "auto", sourceWidth: 1920, sourceHeight: 1080, targetWidth: 3840, targetHeight: 2160, isDeviceSupported: false) == false)
+
+        // Frame Interpolation Gate
+        assert(UniversalMetalRuntime.shouldApplyFrameInterpolation(
+            mode: "2x", sourceFPS: 24.0, isLowPowerMode: false, isDeviceSupported: true) == true)
+        assert(UniversalMetalRuntime.shouldApplyFrameInterpolation(
+            mode: "off", sourceFPS: 24.0, isLowPowerMode: false, isDeviceSupported: true) == false)
+        assert(UniversalMetalRuntime.shouldApplyFrameInterpolation(
+            mode: "2x", sourceFPS: 24.0, isLowPowerMode: true, isDeviceSupported: true) == false)
+        assert(UniversalMetalRuntime.shouldApplyFrameInterpolation(
+            mode: "2x", sourceFPS: 60.0, isLowPowerMode: false, isDeviceSupported: true) == false)
+
+        // Effective FPS Calculation
+        assert(UniversalMetalRuntime.effectiveInterpolatedFPS(
+            sourceFPS: 24.0, mode: "off", displayRefreshRate: 120.0) == 24.0)
+        assert(UniversalMetalRuntime.effectiveInterpolatedFPS(
+            sourceFPS: 24.0, mode: "2x", displayRefreshRate: 120.0) == 48.0)
+        assert(UniversalMetalRuntime.effectiveInterpolatedFPS(
+            sourceFPS: 24.0, mode: "match_display", displayRefreshRate: 120.0) == 120.0)
+
+        // AI Denoise Gate
+        assert(UniversalMetalRuntime.shouldApplyAIDenoise(
+            mode: "subtle", isLowPowerMode: false, isDeviceSupported: true) == true)
+        assert(UniversalMetalRuntime.shouldApplyAIDenoise(
+            mode: "off", isLowPowerMode: false, isDeviceSupported: true) == false)
+        assert(UniversalMetalRuntime.shouldApplyAIDenoise(
+            mode: "subtle", isLowPowerMode: true, isDeviceSupported: true) == false)
+
+        // ProRes RAW Gate
+        assert(MPVController.detectProResRAW(codec: "prores_raw", pixelFormat: "yuv422p10le") == true)
+        assert(MPVController.detectProResRAW(codec: "h264", pixelFormat: "yuv420p") == false)
     }
     #endif
 
