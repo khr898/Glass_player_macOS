@@ -50,8 +50,12 @@ class ThumbnailMPV {
         // Fast decode for thumbnails
         setOpt("vd-lavc-threads", "4")
         setOpt("hr-seek-framedrop", "yes")
+        setOpt("cache", "no")
+        setOpt("cache-on-disk", "no")
+        setOpt("demuxer-cache-dir", "")
         setOpt("demuxer-max-bytes", "5MiB")
         setOpt("demuxer-max-back-bytes", "1MiB")
+        setOpt("stream-lavf-o", "fflags=+fastseek,reconnect=1,reconnect_streamed=1,reconnect_delay_max=5")
         // JPEG output for speed
         setOpt("screenshot-format", "jpg")
         setOpt("screenshot-jpeg-quality", "50")
@@ -61,6 +65,14 @@ class ThumbnailMPV {
             print("[ThumbnailMPV] Failed to initialize: \(String(cString: mpv_error_string(err)))")
             mpv_destroy(handle)
             handle = nil
+        }
+    }
+
+    func stop() {
+        shouldCancel = true
+        if let handle = handle {
+            mpv_command_string(handle, "stop")
+            mpv_wakeup(handle)
         }
     }
 
@@ -106,14 +118,15 @@ class ThumbnailMPV {
         guard let handle = handle else { return nil }
 
         return queue.sync {
-            // Seek absolute+exact to ensure the thumbnail matches the seek position exactly.
-            mpv_command_string(handle, "seek \(time) absolute+exact")
+            // For remote URLs, use fast keyframe seeking to avoid heavy network decoding stalls;
+            // for local files, use exact seek.
+            let seekCmd = currentIsURL ? "seek \(time) absolute+keyframes" : "seek \(time) absolute+exact"
+            mpv_command_string(handle, seekCmd)
 
             // Wait for PLAYBACK_RESTART with a hard wall-clock deadline.
             // Do NOT break on MPV_EVENT_NONE — that event fires when the queue is
-            // momentarily empty, NOT when the seek is done. Network exact-seek
-            // (rclone) can take >1s fetching the relevant chunk, so URL sources
-            // get a 2s budget; local 300ms.
+            // momentarily empty, NOT when the seek is done. Network seek (rclone)
+            // can take >1s fetching the relevant chunk, so URL sources get a 2s budget; local 300ms.
             let deadline = CACurrentMediaTime() + (currentIsURL ? 2.0 : 0.3)
             var restarted = false
             while CACurrentMediaTime() < deadline {
@@ -164,8 +177,7 @@ class ThumbnailMPV {
         // ponytail: flip the cancel flag and wake mpv before sync-blocking on the
         // queue, so any in-flight loadSource/generateThumbnail polling loop exits
         // now instead of running out its 2–12s budget before we get to destroy.
-        shouldCancel = true
-        if let handle = handle { mpv_wakeup(handle) }
+        stop()
         queue.sync {
             if let handle = handle {
                 mpv_terminate_destroy(handle)

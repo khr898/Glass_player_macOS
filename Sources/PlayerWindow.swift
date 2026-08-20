@@ -2167,7 +2167,11 @@ class PlayerWindow: NSWindowController, NSWindowDelegate, MPVControllerDelegate,
             seekCommandPending = false
             isSeekInProgress = true
             startSeekTimeoutTimer()
-            mpv.seek(to: queuedSeekTarget)
+            if isSeeking {
+                mpv.seekKeyframe(to: queuedSeekTarget)
+            } else {
+                mpv.seek(to: queuedSeekTarget)
+            }
         } else {
             isSeekInProgress = false
             isSeeking = false
@@ -2406,12 +2410,14 @@ class PlayerWindow: NSWindowController, NSWindowDelegate, MPVControllerDelegate,
         pendingThumbnailTime = -1
         let thumbToDestroy = thumbnailMPV
         thumbnailMPV = nil
+        thumbToDestroy?.stop()
         UniversalSiliconQoS.maintenance.async {
             thumbToDestroy?.shutdown()
         }
 
         videoView.uninit()
         mpv.writeWatchLaterConfig()
+        mpv.stop()
         mpv.shutdown()
 
         // Remove from AppDelegate's tracking so rclone/welcome can create a fresh player
@@ -2916,13 +2922,21 @@ class PlayerWindow: NSWindowController, NSWindowDelegate, MPVControllerDelegate,
 
     private func normalizeInputURL(_ value: String) -> String {
         let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
-        if let parsed = URL(string: trimmed), let scheme = parsed.scheme, !scheme.isEmpty {
+        guard !trimmed.isEmpty else { return trimmed }
+        if trimmed.contains("://") {
+            if let encoded = trimmed.addingPercentEncoding(withAllowedCharacters: .urlFragmentAllowed.union(.urlQueryAllowed).union(.urlPathAllowed)) {
+                return encoded
+            }
             return trimmed
         }
         if trimmed.hasPrefix("/") || trimmed.hasPrefix("~") {
             return trimmed
         }
-        return "https://\(trimmed)"
+        let withScheme = "https://\(trimmed)"
+        if let encoded = withScheme.addingPercentEncoding(withAllowedCharacters: .urlFragmentAllowed.union(.urlQueryAllowed).union(.urlPathAllowed)) {
+            return encoded
+        }
+        return withScheme
     }
 
     /// Hide the preview popup

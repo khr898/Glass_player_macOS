@@ -908,7 +908,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc func stopAction() {
-        activePlayer?.mpv.loadFile("/dev/null")
+        activePlayer?.mpv.stop()
     }
 
     @objc func frameStepAction() {

@@ -280,6 +280,14 @@ class MPVController {
         setOption("watch-later-dir", watchLaterDir)
         setOption("watch-later-options", "start,vid,aid,sid,volume,speed")
 
+        // Network streaming, fast seek & in-memory zero disk cache
+        setOption("cache", "yes")
+        setOption("cache-on-disk", "no")
+        setOption("demuxer-cache-dir", "")
+        setOption("hr-seek-framedrop", "yes")
+        setOption("force-seekable", "yes")
+        setOption("stream-lavf-o", "fflags=+fastseek,reconnect=1,reconnect_streamed=1,reconnect_delay_max=5")
+
         // Volume max 200%
         setOption("volume-max", "200")
 
@@ -416,19 +424,21 @@ class MPVController {
         setPropertyString("pause", paused ? "yes" : "no")
     }
 
+    func stop() {
+        command(["stop"])
+    }
+
     func seek(by seconds: Double) {
-        command(["seek", "\(seconds)", "relative+exact"])
+        command(["seek", "\(seconds)", "relative"])
     }
 
     func seek(to position: Double) {
-        guard let handle = mpvHandle else { return }
-        mpv_command_string(handle, "seek \(position) absolute+exact")
+        command(["seek", "\(position)", "absolute"])
     }
 
     /// Fast keyframe seek for scrubbing — snaps to nearest keyframe (instant)
     func seekKeyframe(to position: Double) {
-        guard let handle = mpvHandle else { return }
-        mpv_command_string(handle, "seek \(position) absolute+keyframes")
+        command(["seek", "\(position)", "absolute+keyframes"])
     }
 
     func frameStep() {
@@ -995,7 +1005,10 @@ class MPVController {
     private let eventLoopExited = DispatchSemaphore(value: 0)
 
     func shutdown() {
-        // 1. Signal event loop to exit
+        // 1. Immediately stop playback and abort active network demuxers / stream downloads
+        command(["stop"])
+
+        // 2. Signal event loop to exit
         eventLoopRunning = false
         if let handle = mpvHandle {
             mpv_wakeup(handle)  // unblock mpv_wait_event
@@ -1111,14 +1124,22 @@ class MPVController {
     }
 
     private func normalizeInputURL(_ value: String) -> String {
-        if let parsed = URL(string: value), let scheme = parsed.scheme, !scheme.isEmpty {
-            return value
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return trimmed }
+        if trimmed.contains("://") {
+            if let encoded = trimmed.addingPercentEncoding(withAllowedCharacters: .urlFragmentAllowed.union(.urlQueryAllowed).union(.urlPathAllowed)) {
+                return encoded
+            }
+            return trimmed
         }
-        // Preserve local paths while allowing quick protocol-less URL entry.
-        if value.hasPrefix("/") || value.hasPrefix("~") {
-            return value
+        if trimmed.hasPrefix("/") || trimmed.hasPrefix("~") {
+            return trimmed
         }
-        return "https://\(value)"
+        let withScheme = "https://\(trimmed)"
+        if let encoded = withScheme.addingPercentEncoding(withAllowedCharacters: .urlFragmentAllowed.union(.urlQueryAllowed).union(.urlPathAllowed)) {
+            return encoded
+        }
+        return withScheme
     }
 
     /// Set an mpv property at runtime (after mpv_initialize).
@@ -1178,6 +1199,7 @@ class MPVController {
             ("cacheSecs",           "cache-secs",           false, false),
             ("networkTimeout",      "network-timeout",      false, false),
             ("forceSeekable",       "force-seekable",       true,  false),
+            ("reconnect",           "stream-lavf-o",        false, false),
             ("userAgent",           "user-agent",           false, false),
             ("scaleFilter",         "scale",                false, false),
             ("dscaleFilter",        "dscale",               false, false),
@@ -1202,9 +1224,26 @@ class MPVController {
             if s.isBool {
                 value = (raw as? Bool ?? false) ? "yes" : "no"
             } else {
-                value = "\(raw)"
+                let rawStr = "\(raw)"
+                if s.isMiB {
+                    let digits = rawStr.replacingOccurrences(of: " MB", with: "")
+                                       .replacingOccurrences(of: "MB", with: "")
+                                       .replacingOccurrences(of: "MiB", with: "")
+                                       .trimmingCharacters(in: .whitespaces)
+                    value = "\(digits)MiB"
+                } else {
+                    value = rawStr
+                }
             }
-            if s.isMiB { value += "MiB" }
+            // Special case: reconnect setting drives ffmpeg stream options
+            if s.key == "reconnect" {
+                let enabled = (raw as? Bool) ?? true
+                let streamOpts = enabled
+                    ? "fflags=+fastseek,reconnect=1,reconnect_streamed=1,reconnect_delay_max=5"
+                    : "fflags=+fastseek"
+                setPropertyString("stream-lavf-o", streamOpts)
+                continue
+            }
             // Special case: audioPassthrough stores a Bool but drives ao + audio-spdif together
             if s.key == "audioPassthrough" {
                 let enabled = raw as? Bool ?? true

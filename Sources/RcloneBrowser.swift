@@ -5,7 +5,7 @@ import Cocoa
 // Apple-style design, follows system theme, regular NSWindow (movable to Spaces)
 // ---------------------------------------------------------------------------
 
-class RcloneBrowser: NSWindowController, NSTableViewDelegate, NSTableViewDataSource {
+class RcloneBrowser: NSWindowController, NSTableViewDelegate, NSTableViewDataSource, NSWindowDelegate {
 
     // MARK: - Data Model
 
@@ -97,6 +97,7 @@ class RcloneBrowser: NSWindowController, NSTableViewDelegate, NSTableViewDataSou
         // Follow system theme — do NOT force darkAqua
 
         super.init(window: window)
+        window.delegate = self
         setupUI()
         setupKeyHandler()
 
@@ -106,6 +107,10 @@ class RcloneBrowser: NSWindowController, NSTableViewDelegate, NSTableViewDataSou
            !savedUrl.isEmpty {
             urlField.stringValue = savedUrl
         }
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        currentTask?.cancel()
     }
 
     required init?(coder: NSCoder) {
@@ -358,14 +363,19 @@ class RcloneBrowser: NSWindowController, NSTableViewDelegate, NSTableViewDataSou
         var url = urlField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
         if url.isEmpty { return }
 
-        // Add https:// if missing
+        // Add scheme if missing (default http:// for localhost/local IPs, https:// for remote hosts)
         if !url.contains("://") {
-            url = "https://" + url
+            if url.hasPrefix("localhost") || url.hasPrefix("127.0.0.1") || url.hasPrefix("192.168.") || url.hasPrefix("10.") {
+                url = "http://" + url
+            } else {
+                url = "https://" + url
+            }
         }
         // Remove trailing slash
         while url.hasSuffix("/") { url.removeLast() }
 
-        guard let parsed = URL(string: url), let scheme = parsed.scheme else {
+        guard let parsed = URL(string: url) ?? URL(string: url.addingPercentEncoding(withAllowedCharacters: .urlFragmentAllowed.union(.urlQueryAllowed).union(.urlPathAllowed)) ?? ""),
+              let scheme = parsed.scheme else {
             statusLabel.stringValue = "Invalid URL"
             return
         }
@@ -448,8 +458,8 @@ class RcloneBrowser: NSWindowController, NSTableViewDelegate, NSTableViewDataSou
     // MARK: - Fetch Directory Listing
 
     private func fetchDirectory() {
-        let urlString = baseUrl + currentPath
-        guard let url = URL(string: urlString) else {
+        let rawUrlString = baseUrl + currentPath
+        guard let url = URL(string: rawUrlString) ?? URL(string: rawUrlString.addingPercentEncoding(withAllowedCharacters: .urlFragmentAllowed.union(.urlQueryAllowed).union(.urlPathAllowed)) ?? "") else {
             statusLabel.stringValue = "Invalid URL"
             return
         }

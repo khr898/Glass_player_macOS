@@ -79,6 +79,7 @@ class SettingsWindow: NSWindowController, NSTableViewDelegate, NSTableViewDataSo
         "cacheSecs":           "cache-secs",
         "networkTimeout":      "network-timeout",
         "forceSeekable":       "force-seekable",
+        "reconnect":           "stream-lavf-o",
         "userAgent":           "user-agent",
         // Scaling
         "scaleFilter":         "scale",
@@ -102,7 +103,7 @@ class SettingsWindow: NSWindowController, NSTableViewDelegate, NSTableViewDataSo
 
     // Keys that need value transforms before sending to mpv
     private static let boolKeys: Set<String> = [
-        "debandEnabled", "cacheEnabled", "forceSeekable",
+        "debandEnabled", "cacheEnabled", "forceSeekable", "reconnect",
         "correctDownscaling", "linearDownscaling", "sigmoidUpscaling",
         "hdrComputePeak",
     ]
@@ -655,14 +656,18 @@ class SettingsWindow: NSWindowController, NSTableViewDelegate, NSTableViewDataSo
         views.append(makePopUpRow(
             title: "Demuxer Cache Size",
             key: "cacheSizeMB",
-            options: ["64 MB", "128 MB", "256 MB", "512 MB", "1024 MB", "2000 MB"],
-            defaultValue: "2000 MB"
+            options: ["64", "128", "256", "512", "1024", "2000"],
+            defaultValue: "2000",
+            displayOptions: ["64 MB", "128 MB", "256 MB", "512 MB", "1024 MB", "2000 MB"],
+            help: "Maximum in-memory RAM buffer used by mpv for media data (never stored on disk)."
         ))
         views.append(makePopUpRow(
             title: "Demuxer Back Buffer",
             key: "cacheBackMB",
-            options: ["64 MB", "128 MB", "256 MB", "500 MB", "1024 MB"],
-            defaultValue: "500 MB"
+            options: ["64", "128", "256", "500", "1024"],
+            defaultValue: "500",
+            displayOptions: ["64 MB", "128 MB", "256 MB", "500 MB", "1024 MB"],
+            help: "In-memory RAM buffer for previously played video, enabling instant backward seeking."
         ))
         views.append(makePopUpRow(
             title: "Read-ahead (seconds)",
@@ -978,19 +983,12 @@ class SettingsWindow: NSWindowController, NSTableViewDelegate, NSTableViewDataSo
     }
 
     @objc private func clearRcloneCaches() {
-        var cachePaths: [String] = []
-        if let envPath = ProcessInfo.processInfo.environment["RCLONE_CACHE_DIR"], !envPath.isEmpty {
-            cachePaths.append(envPath)
+        let path = appDataDir().appendingPathComponent("cache/rclone").path
+        if FileManager.default.fileExists(atPath: path) {
+            try? FileManager.default.removeItem(atPath: path)
+            try? FileManager.default.createDirectory(atPath: path, withIntermediateDirectories: true)
         }
-        cachePaths.append(appDataDir().appendingPathComponent("cache/rclone").path)
-
-        for path in cachePaths {
-            if FileManager.default.fileExists(atPath: path) {
-                try? FileManager.default.removeItem(atPath: path)
-                try? FileManager.default.createDirectory(atPath: path, withIntermediateDirectories: true)
-            }
-        }
-        showCleanupAlert("Remote caches cleared.")
+        showCleanupAlert("Remote browser caches cleared.")
     }
 
     private func showCleanupAlert(_ message: String) {
@@ -1246,6 +1244,20 @@ class SettingsWindow: NSWindowController, NSTableViewDelegate, NSTableViewDataSo
             return
         }
 
+        // Special case: reconnect setting drives ffmpeg stream options
+        if key == "reconnect" {
+            let lower = value.lowercased()
+            let enabled = lower == "yes" || lower == "1" || lower == "true"
+            let streamOpts = enabled
+                ? "fflags=+fastseek,reconnect=1,reconnect_streamed=1,reconnect_delay_max=5"
+                : "fflags=+fastseek"
+            guard let appDelegate = NSApp.delegate as? AppDelegate else { return }
+            for pw in appDelegate.playerWindows {
+                pw.mpv.setPropertyString("stream-lavf-o", streamOpts)
+            }
+            return
+        }
+
         // Transform bool-style values
         if Self.boolKeys.contains(key) {
             let lower = value.lowercased()
@@ -1255,7 +1267,11 @@ class SettingsWindow: NSWindowController, NSTableViewDelegate, NSTableViewDataSo
 
         // Append MiB suffix for byte-size settings
         if Self.mibKeys.contains(key) {
-            mpvValue = value + "MiB"
+            let digits = value.replacingOccurrences(of: " MB", with: "")
+                              .replacingOccurrences(of: "MB", with: "")
+                              .replacingOccurrences(of: "MiB", with: "")
+                              .trimmingCharacters(in: .whitespaces)
+            mpvValue = "\(digits)MiB"
         }
 
         guard let appDelegate = NSApp.delegate as? AppDelegate else { return }
