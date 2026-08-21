@@ -1298,6 +1298,8 @@ class SettingsWindow: NSWindowController, NSTableViewDelegate, NSTableViewDataSo
             return
         case "metalFXSuperResolution", "metalFXFrameInterpolation", "aiDenoise":
             for pw in appDelegate.playerWindows {
+                pw.mpv.applyMetalFXFrameInterpolation()
+                pw.mpv.applyAIDenoise()
                 pw.videoView.videoLayer.update(force: true)
                 pw.updateFormatBadges()
             }

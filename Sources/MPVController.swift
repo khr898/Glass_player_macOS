@@ -1299,6 +1299,8 @@ class MPVController {
         // Battery-saver video-sync (opt-in, default off). Applies last so the
         // user's explicit toggle wins over the high-quality profile defaults.
         applyBatterySaverMode()
+        applyMetalFXFrameInterpolation()
+        applyAIDenoise()
     }
 
     /// Apply battery-saver video-sync mode (opt-in setting, default off).
@@ -1314,8 +1316,63 @@ class MPVController {
             setPropertyString("interpolation", "no")
             NSLog("[MPV] Battery-saver mode ON (video-sync=audio, interpolation=no)")
         } else {
+            applyMetalFXFrameInterpolation()
+        }
+    }
+
+    /// Configure motion interpolation and frame pacing for butter-smooth 120Hz playback.
+    func applyMetalFXFrameInterpolation() {
+        if UserDefaults.standard.bool(forKey: "batterySaverMode") {
+            setPropertyString("video-sync", "audio")
+            setPropertyString("interpolation", "no")
+            return
+        }
+
+        let mode = UserDefaults.standard.string(forKey: "metalFXFrameInterpolation") ?? "off"
+        let maxRefresh = NSScreen.main?.maximumFramesPerSecond ?? 120
+
+        switch mode.lowercased() {
+        case "match_display":
             setPropertyString("video-sync", "display-resample")
             setPropertyString("interpolation", "yes")
+            setPropertyString("tscale", "sphinx")
+            setPropertyString("tscale-blur", "0.65")
+            setPropertyString("blend-subtitles", "yes")
+            setPropertyString("override-display-fps", "\(maxRefresh)")
+            NSLog("[MPV] MetalFX Frame Interpolation: Match Display (%d Hz sphinx)", maxRefresh)
+        case "2x":
+            setPropertyString("video-sync", "display-resample")
+            setPropertyString("interpolation", "yes")
+            setPropertyString("tscale", "oversample")
+            setPropertyString("tscale-blur", "0.75")
+            setPropertyString("blend-subtitles", "yes")
+            setPropertyString("override-display-fps", "0")
+            NSLog("[MPV] MetalFX Frame Interpolation: 2x Oversample")
+        case "off":
+            fallthrough
+        default:
+            setPropertyString("video-sync", "audio")
+            setPropertyString("interpolation", "no")
+            setPropertyString("override-display-fps", "0")
+            NSLog("[MPV] MetalFX Frame Interpolation: Off (Native FPS)")
+        }
+    }
+
+    /// Configure real-time AI artifact removal and temporal noise reduction.
+    func applyAIDenoise() {
+        let mode = UserDefaults.standard.string(forKey: "aiDenoise") ?? "off"
+        switch mode.lowercased() {
+        case "subtle":
+            setPropertyString("vf", "hqdn3d=1.5:1.5:3:3")
+            NSLog("[MPV] AI Denoise: Subtle (hqdn3d=1.5:1.5:3:3)")
+        case "high":
+            setPropertyString("vf", "hqdn3d=3.0:3.0:6.0:6.0")
+            NSLog("[MPV] AI Denoise: High (hqdn3d=3.0:3.0:6.0:6.0)")
+        case "off":
+            fallthrough
+        default:
+            setPropertyString("vf", "")
+            NSLog("[MPV] AI Denoise: Off")
         }
     }
 

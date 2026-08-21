@@ -609,35 +609,40 @@ class PlayerWindow: NSWindowController, NSWindowDelegate, MPVControllerDelegate,
         configureTimeLabel(remainingTimeLabel)
         controlsContainer.addSubview(remainingTimeLabel)
 
-        // ── Left group: Track selectors ──
+        // ── Left group: Track & processing selectors ──
+        let leftControlsStack = NSStackView()
+        leftControlsStack.orientation = .horizontal
+        leftControlsStack.spacing = 3
+        leftControlsStack.alignment = .centerY
+        leftControlsStack.distribution = .fill
+        leftControlsStack.translatesAutoresizingMaskIntoConstraints = false
+
         configureIconButton(subtitleButton, symbolName: "captions.bubble", size: 15)
         subtitleButton.target = self
         subtitleButton.action = #selector(showSubtitleMenu(_:))
         subtitleButton.toolTip = "Subtitles (S)"
-        subtitleButton.translatesAutoresizingMaskIntoConstraints = false
-        controlsContainer.addSubview(subtitleButton)
+        leftControlsStack.addArrangedSubview(subtitleButton)
 
         configureIconButton(audioButton, symbolName: "waveform", size: 15)
         audioButton.target = self
         audioButton.action = #selector(showAudioMenu(_:))
         audioButton.toolTip = "Audio Track (A)"
-        audioButton.translatesAutoresizingMaskIntoConstraints = false
-        controlsContainer.addSubview(audioButton)
+        leftControlsStack.addArrangedSubview(audioButton)
 
         configureIconButton(shaderButton, symbolName: "sparkles", size: 15)
         shaderButton.target = self
         shaderButton.action = #selector(showShaderMenu(_:))
         shaderButton.toolTip = "Anime4K Shaders"
         shaderButton.isHidden = !mpv.shadersAvailable
-        shaderButton.translatesAutoresizingMaskIntoConstraints = false
-        controlsContainer.addSubview(shaderButton)
+        leftControlsStack.addArrangedSubview(shaderButton)
 
-        configureIconButton(metalButton, symbolName: "cpu.chip", size: 15)
+        configureIconButton(metalButton, symbolName: "m.square.fill", size: 15)
         metalButton.target = self
         metalButton.action = #selector(showMetalMenu(_:))
         metalButton.toolTip = "Metal 4 & Neural Acceleration"
-        metalButton.translatesAutoresizingMaskIntoConstraints = false
-        controlsContainer.addSubview(metalButton)
+        leftControlsStack.addArrangedSubview(metalButton)
+
+        controlsContainer.addSubview(leftControlsStack)
 
         // ── Center group: Transport ──
         configureIconButton(seekBackButton, symbolName: "gobackward.5", size: 16)
@@ -760,23 +765,16 @@ class PlayerWindow: NSWindowController, NSWindowDelegate, MPVControllerDelegate,
 
             // ── Controls row (bottom of controls) ──
             // Left group
-            subtitleButton.leadingAnchor.constraint(equalTo: controlsContainer.leadingAnchor, constant: 10),
-            subtitleButton.bottomAnchor.constraint(equalTo: controlsContainer.bottomAnchor, constant: -10),
+            leftControlsStack.leadingAnchor.constraint(equalTo: controlsContainer.leadingAnchor, constant: 10),
+            leftControlsStack.bottomAnchor.constraint(equalTo: controlsContainer.bottomAnchor, constant: -10),
+            leftControlsStack.heightAnchor.constraint(equalToConstant: 30),
+
             subtitleButton.widthAnchor.constraint(equalToConstant: 30),
             subtitleButton.heightAnchor.constraint(equalToConstant: 30),
-
-            audioButton.leadingAnchor.constraint(equalTo: subtitleButton.trailingAnchor, constant: 2),
-            audioButton.centerYAnchor.constraint(equalTo: subtitleButton.centerYAnchor),
             audioButton.widthAnchor.constraint(equalToConstant: 30),
             audioButton.heightAnchor.constraint(equalToConstant: 30),
-
-            shaderButton.leadingAnchor.constraint(equalTo: audioButton.trailingAnchor, constant: 2),
-            shaderButton.centerYAnchor.constraint(equalTo: subtitleButton.centerYAnchor),
             shaderButton.widthAnchor.constraint(equalToConstant: 30),
             shaderButton.heightAnchor.constraint(equalToConstant: 30),
-
-            metalButton.leadingAnchor.constraint(equalTo: shaderButton.trailingAnchor, constant: 2),
-            metalButton.centerYAnchor.constraint(equalTo: subtitleButton.centerYAnchor),
             metalButton.widthAnchor.constraint(equalToConstant: 30),
             metalButton.heightAnchor.constraint(equalToConstant: 30),
 
@@ -1184,6 +1182,7 @@ class PlayerWindow: NSWindowController, NSWindowDelegate, MPVControllerDelegate,
     @objc private func setFrameInterpolationAction(_ sender: NSMenuItem) {
         guard let mode = sender.representedObject as? String else { return }
         UserDefaults.standard.set(mode, forKey: "metalFXFrameInterpolation")
+        mpv.applyMetalFXFrameInterpolation()
         videoView.videoLayer.update(force: true)
         updateFormatBadges()
         mpv.showText("Frame Interpolation: \(sender.title)")
@@ -1192,6 +1191,7 @@ class PlayerWindow: NSWindowController, NSWindowDelegate, MPVControllerDelegate,
     @objc private func setAIDenoiseAction(_ sender: NSMenuItem) {
         guard let mode = sender.representedObject as? String else { return }
         UserDefaults.standard.set(mode, forKey: "aiDenoise")
+        mpv.applyAIDenoise()
         videoView.videoLayer.update(force: true)
         updateFormatBadges()
         mpv.showText("AI Denoise: \(sender.title)")
