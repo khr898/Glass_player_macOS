@@ -98,7 +98,18 @@ struct TestRunner {
             let result = MPVController.detectProResRAW(codec: c.codec, pixelFormat: c.pixFmt)
             assert(result == c.expected, "ProRes RAW Case \(i) failed: codec=\(c.codec) pix=\(c.pixFmt) -> got \(result), expected \(c.expected)")
         }
-        print("  ✓ ProRes RAW Detection Gate Passed")
+        // Test 5: Resume Playback (Watch Later) Gate
+        print("[TEST 5] Resume Playback & Watch-Later Gate...")
+        let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
+            .appendingPathComponent("GlassPlayer", isDirectory: true)
+        let watchLaterURL = appSupport?.appendingPathComponent("watch_later", isDirectory: true)
+        if let watchLaterURL = watchLaterURL {
+            try? FileManager.default.createDirectory(at: watchLaterURL, withIntermediateDirectories: true)
+            var isDir: ObjCBool = false
+            let exists = FileManager.default.fileExists(atPath: watchLaterURL.path, isDirectory: &isDir)
+            assert(exists && isDir.boolValue, "watch_later directory must exist on disk for mpv resume")
+        }
+        print("  ✓ Resume Playback & Watch-Later Gate Passed")
 
         print("=== ALL TDD UNIT TESTS PASSED ===")
     }

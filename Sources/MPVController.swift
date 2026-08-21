@@ -282,9 +282,13 @@ class MPVController {
         setOption("audio-spdif", "")
 
         // Watch-later (auto-resume) — native mpv resume, same design as Windows port
-        let watchLaterDir = appDataDir().appendingPathComponent("watch_later").path
+        let watchLaterURL = appDataDir().appendingPathComponent("watch_later", isDirectory: true)
+        try? FileManager.default.createDirectory(at: watchLaterURL, withIntermediateDirectories: true)
+        let watchLaterDir = watchLaterURL.path
         setOption("watch-later-dir", watchLaterDir)
         setOption("watch-later-options", "start,vid,aid,sid,volume,speed")
+        let resumeEnabled = UserDefaults.standard.object(forKey: "resumePlayback") as? Bool ?? true
+        setOption("save-position-on-quit", resumeEnabled ? "yes" : "no")
 
         // Network streaming, fast seek & in-memory zero disk cache
         setOption("cache", "yes")
@@ -1211,7 +1215,7 @@ class MPVController {
             ("audioOutput",         "ao",                   false, false),
             ("audioChannels",       "audio-channels",       false, false),
             ("audioPassthrough",    "audio-spdif",          false, false),
-            ("resumePlayback",      "resume-playback",      true,  false),
+            ("resumePlayback",      "save-position-on-quit",true,  false),
             ("audioDelay",          "audio-delay",          false, false),
             ("audioLang",           "alang",                false, false),
             ("defaultVolume",       "volume",               false, false),
@@ -1288,10 +1292,9 @@ class MPVController {
                 }
                 continue
             }
-            // Special case: resumePlayback stores one Bool but drives two mpv properties
+            // Special case: resumePlayback drives mpv's save-position-on-quit
             if s.key == "resumePlayback" {
                 setPropertyString("save-position-on-quit", value)
-                setPropertyString("resume-playback", value)
                 continue
             }
             setPropertyString(s.mpv, value)

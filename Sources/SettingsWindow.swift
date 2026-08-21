@@ -99,13 +99,14 @@ class SettingsWindow: NSWindowController, NSTableViewDelegate, NSTableViewDataSo
         "targetPeak":          "target-peak",
         "gamutMapping":        "gamut-mapping-mode",
         "iccProfile":          "icc-profile",
+        "resumePlayback":      "save-position-on-quit",
     ]
 
     // Keys that need value transforms before sending to mpv
     private static let boolKeys: Set<String> = [
         "debandEnabled", "cacheEnabled", "forceSeekable", "reconnect",
         "correctDownscaling", "linearDownscaling", "sigmoidUpscaling",
-        "hdrComputePeak",
+        "hdrComputePeak", "resumePlayback",
     ]
 
     // Keys whose values need "MiB" appended

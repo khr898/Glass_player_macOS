@@ -320,6 +320,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         NSCursor.unhide()
+        for pw in playerWindows {
+            pw.mpv.writeWatchLaterConfig()
+        }
     }
 
     func applicationDockMenu(_ sender: NSApplication) -> NSMenu? {
