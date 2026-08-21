@@ -326,6 +326,14 @@ class SettingsWindow: NSWindowController, NSTableViewDelegate, NSTableViewDataSo
         currentContentView = view
     }
 
+    func showSection(named title: String) {
+        showSettings()
+        if let idx = sections.firstIndex(where: { $0.title.lowercased() == title.lowercased() }) {
+            sidebarTable.selectRowIndexes(IndexSet(integer: idx), byExtendingSelection: false)
+            showSection(at: idx)
+        }
+    }
+
     // MARK: - Show
 
     func showSettings() {

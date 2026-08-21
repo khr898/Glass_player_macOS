@@ -55,6 +55,7 @@ class PlayerWindow: NSWindowController, NSWindowDelegate, MPVControllerDelegate,
     private let subtitleButton = NSButton()
     private let audioButton = NSButton()
     private let shaderButton = NSButton()
+    private let metalButton = NSButton()
 
     // Center group: transport
     private let seekBackButton = NSButton()
@@ -88,6 +89,11 @@ class PlayerWindow: NSWindowController, NSWindowDelegate, MPVControllerDelegate,
     // ── Video info overlay ──
     private var videoInfoView: NSView?
     private var showingVideoInfo = false
+
+    // ── MetalFX Live Telemetry HUD ──
+    private var isShowingTelemetryHUD = false
+    private var telemetryHUDView: NSView?
+    private var telemetryHUDTimer: Timer?
 
     // ── State ──
     private var isPaused = true
@@ -626,6 +632,13 @@ class PlayerWindow: NSWindowController, NSWindowDelegate, MPVControllerDelegate,
         shaderButton.translatesAutoresizingMaskIntoConstraints = false
         controlsContainer.addSubview(shaderButton)
 
+        configureIconButton(metalButton, symbolName: "cpu.chip", size: 15)
+        metalButton.target = self
+        metalButton.action = #selector(showMetalMenu(_:))
+        metalButton.toolTip = "Metal 4 & Neural Acceleration"
+        metalButton.translatesAutoresizingMaskIntoConstraints = false
+        controlsContainer.addSubview(metalButton)
+
         // ── Center group: Transport ──
         configureIconButton(seekBackButton, symbolName: "gobackward.5", size: 16)
         seekBackButton.target = self
@@ -761,6 +774,11 @@ class PlayerWindow: NSWindowController, NSWindowDelegate, MPVControllerDelegate,
             shaderButton.centerYAnchor.constraint(equalTo: subtitleButton.centerYAnchor),
             shaderButton.widthAnchor.constraint(equalToConstant: 30),
             shaderButton.heightAnchor.constraint(equalToConstant: 30),
+
+            metalButton.leadingAnchor.constraint(equalTo: shaderButton.trailingAnchor, constant: 2),
+            metalButton.centerYAnchor.constraint(equalTo: subtitleButton.centerYAnchor),
+            metalButton.widthAnchor.constraint(equalToConstant: 30),
+            metalButton.heightAnchor.constraint(equalToConstant: 30),
 
             // Center group (anchored to center of container)
             playPauseButton.centerXAnchor.constraint(equalTo: controlsContainer.centerXAnchor),
@@ -1057,6 +1075,222 @@ class PlayerWindow: NSWindowController, NSWindowDelegate, MPVControllerDelegate,
         }
 
         showMenu(menu, from: sender)
+    }
+
+    // ═══════════════════════════════════════════════════════════════════
+    // MARK: - Metal 4 & MetalFX Menu & Telemetry HUD
+    // ═══════════════════════════════════════════════════════════════════
+
+    @objc private func showMetalMenu(_ sender: NSButton) {
+        let menu = NSMenu()
+
+        let currentSuperRes = UserDefaults.standard.string(forKey: "metalFXSuperResolution") ?? "auto"
+        let currentFI = UserDefaults.standard.string(forKey: "metalFXFrameInterpolation") ?? "off"
+        let currentAI = UserDefaults.standard.string(forKey: "aiDenoise") ?? "off"
+
+        // Header: Metal 4 & AI Processing
+        let m4Header = NSMenuItem(title: "── Metal 4 & AI Acceleration ──", action: nil, keyEquivalent: "")
+        m4Header.isEnabled = false
+        menu.addItem(m4Header)
+
+        // Submenu 1: Super-Resolution (Upscaling)
+        let srItem = NSMenuItem(title: "MetalFX Super-Resolution", action: nil, keyEquivalent: "")
+        let srSubmenu = NSMenu()
+        srSubmenu.appearance = NSAppearance(named: .darkAqua)
+
+        let srOptions: [(String, String)] = [
+            ("auto", "Auto (MetalFX on Upscale)"),
+            ("metalfx_spatial", "MetalFX Spatial (GPU / Neural)"),
+            ("metalfx_temporal", "MetalFX Temporal"),
+            ("off", "Off (Standard Linear)")
+        ]
+        for (key, title) in srOptions {
+            let item = NSMenuItem(title: title, action: #selector(setMetalFXSuperResAction(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = key
+            item.state = currentSuperRes == key ? .on : .off
+            srSubmenu.addItem(item)
+        }
+        srItem.submenu = srSubmenu
+        menu.addItem(srItem)
+
+        // Submenu 2: Frame Interpolation
+        let fiItem = NSMenuItem(title: "Frame Interpolation", action: nil, keyEquivalent: "")
+        let fiSubmenu = NSMenu()
+        fiSubmenu.appearance = NSAppearance(named: .darkAqua)
+
+        let fiOptions: [(String, String)] = [
+            ("off", "Off (Native Frame Rate)"),
+            ("2x", "2× Frame Rate (e.g. 24 → 48 FPS)"),
+            ("match_display", "Match Display Refresh (120Hz ProMotion)")
+        ]
+        for (key, title) in fiOptions {
+            let item = NSMenuItem(title: title, action: #selector(setFrameInterpolationAction(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = key
+            item.state = currentFI == key ? .on : .off
+            fiSubmenu.addItem(item)
+        }
+        fiItem.submenu = fiSubmenu
+        menu.addItem(fiItem)
+
+        // Submenu 3: AI Video Denoise
+        let aiItem = NSMenuItem(title: "AI Video Denoise", action: nil, keyEquivalent: "")
+        let aiSubmenu = NSMenu()
+        aiSubmenu.appearance = NSAppearance(named: .darkAqua)
+
+        let aiOptions: [(String, String)] = [
+            ("off", "Off"),
+            ("subtle", "Subtle Denoise"),
+            ("high", "High Artifact Reduction")
+        ]
+        for (key, title) in aiOptions {
+            let item = NSMenuItem(title: title, action: #selector(setAIDenoiseAction(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = key
+            item.state = currentAI == key ? .on : .off
+            aiSubmenu.addItem(item)
+        }
+        aiItem.submenu = aiSubmenu
+        menu.addItem(aiItem)
+
+        menu.addItem(.separator())
+
+        // Telemetry HUD Toggle
+        let hudItem = NSMenuItem(title: "Live MetalFX Telemetry HUD", action: #selector(toggleTelemetryHUD), keyEquivalent: "M")
+        hudItem.keyEquivalentModifierMask = [.shift]
+        hudItem.target = self
+        hudItem.state = isShowingTelemetryHUD ? .on : .off
+        menu.addItem(hudItem)
+
+        menu.addItem(.separator())
+
+        // Settings Navigation
+        let settingsItem = NSMenuItem(title: "Metal & AI Settings…", action: #selector(openMetalSettingsAction), keyEquivalent: "")
+        settingsItem.target = self
+        menu.addItem(settingsItem)
+
+        showMenu(menu, from: sender)
+    }
+
+    @objc private func setMetalFXSuperResAction(_ sender: NSMenuItem) {
+        guard let mode = sender.representedObject as? String else { return }
+        UserDefaults.standard.set(mode, forKey: "metalFXSuperResolution")
+        videoView.videoLayer.update(force: true)
+        updateFormatBadges()
+        mpv.showText("MetalFX Super-Resolution: \(sender.title)")
+    }
+
+    @objc private func setFrameInterpolationAction(_ sender: NSMenuItem) {
+        guard let mode = sender.representedObject as? String else { return }
+        UserDefaults.standard.set(mode, forKey: "metalFXFrameInterpolation")
+        videoView.videoLayer.update(force: true)
+        updateFormatBadges()
+        mpv.showText("Frame Interpolation: \(sender.title)")
+    }
+
+    @objc private func setAIDenoiseAction(_ sender: NSMenuItem) {
+        guard let mode = sender.representedObject as? String else { return }
+        UserDefaults.standard.set(mode, forKey: "aiDenoise")
+        videoView.videoLayer.update(force: true)
+        updateFormatBadges()
+        mpv.showText("AI Denoise: \(sender.title)")
+    }
+
+    @objc private func openMetalSettingsAction() {
+        if let appDelegate = NSApp.delegate as? AppDelegate {
+            appDelegate.settingsWindow?.showSection(named: "Metal 4 & AI")
+        }
+    }
+
+    @objc func toggleTelemetryHUD() {
+        if isShowingTelemetryHUD {
+            hideTelemetryHUD()
+        } else {
+            showTelemetryHUD()
+        }
+    }
+
+    private func showTelemetryHUD() {
+        guard let contentView = window?.contentView else { return }
+        isShowingTelemetryHUD = true
+        telemetryHUDView?.removeFromSuperview()
+
+        let hudW: CGFloat = 340
+        let hudH: CGFloat = 190
+        let panel = createLiquidGlassView()
+        panel.frame = NSRect(
+            x: contentView.bounds.width - hudW - 20,
+            y: contentView.bounds.height - hudH - 50,
+            width: hudW,
+            height: hudH
+        )
+        panel.wantsLayer = true
+        panel.layer?.cornerRadius = 12
+        panel.layer?.masksToBounds = true
+        panel.autoresizingMask = [.minXMargin, .minYMargin]
+
+        let titleLabel = makeInfoLabel("⚡ MetalFX Live Telemetry", size: 12, weight: .bold, color: NSColor(red: 0.2, green: 0.7, blue: 1.0, alpha: 1.0))
+        titleLabel.frame = NSRect(x: 14, y: hudH - 28, width: hudW - 28 - 24, height: 18)
+        panel.addSubview(titleLabel)
+
+        let closeBtn = NSButton(frame: NSRect(x: hudW - 32, y: hudH - 28, width: 20, height: 20))
+        closeBtn.bezelStyle = .inline
+        closeBtn.isBordered = false
+        closeBtn.title = "✕"
+        closeBtn.contentTintColor = NSColor.white.withAlphaComponent(0.5)
+        closeBtn.target = self
+        closeBtn.action = #selector(hideTelemetryHUD)
+        panel.addSubview(closeBtn)
+
+        let contentLabel = makeInfoLabel("", size: 11, weight: .regular, color: .white)
+        contentLabel.frame = NSRect(x: 14, y: 12, width: hudW - 28, height: hudH - 46)
+        contentLabel.maximumNumberOfLines = 8
+        contentLabel.tag = 9999
+        panel.addSubview(contentLabel)
+
+        contentView.addSubview(panel)
+        telemetryHUDView = panel
+        updateTelemetryHUDContent()
+
+        telemetryHUDTimer?.invalidate()
+        telemetryHUDTimer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in
+            self?.updateTelemetryHUDContent()
+        }
+    }
+
+    @objc private func hideTelemetryHUD() {
+        isShowingTelemetryHUD = false
+        telemetryHUDTimer?.invalidate()
+        telemetryHUDTimer = nil
+        telemetryHUDView?.removeFromSuperview()
+        telemetryHUDView = nil
+    }
+
+    private func updateTelemetryHUDContent() {
+        guard let panel = telemetryHUDView, let label = panel.viewWithTag(9999) as? NSTextField else { return }
+        let stats = videoView.videoLayer.liveTelemetryStats
+        let info = mpv.getVideoInfo()
+
+        let scaleFactorX = stats.inputW > 0 ? Double(stats.outputW) / Double(stats.inputW) : 1.0
+        let scaleFactorY = stats.inputH > 0 ? Double(stats.outputH) / Double(stats.inputH) : 1.0
+        let pixelMultiplier = scaleFactorX * scaleFactorY
+
+        let modeText = stats.mode == "spatial" ? "Spatial (Apple Neural/GPU)" : (stats.mode == "temporal" ? "Temporal" : "Off (Standard Direct)")
+        let latencyText = stats.latencyMs > 0 ? String(format: "%.2f ms / frame", stats.latencyMs) : "N/A"
+        let fiMode = videoView.videoLayer.currentFrameInterpolationMode
+        let effFPS = UniversalMetalRuntime.effectiveInterpolatedFPS(sourceFPS: info.fps, mode: fiMode, displayRefreshRate: 120.0)
+        let colorMode = videoView.videoLayer.isHDRActive ? "EDR HDR (.rgba16Float)" : "SDR (.bgra8Unorm)"
+
+        var text = ""
+        text += "• Pipeline:  \(modeText)\n"
+        text += "• Scaling:   \(stats.inputW)×\(stats.inputH) ➔ \(stats.outputW)×\(stats.outputH) (\(String(format: "%.1f", pixelMultiplier))×)\n"
+        text += "• Latency:   \(latencyText)\n"
+        text += "• Pacing:    \(String(format: "%.1f", info.fps)) fps ➔ \(String(format: "%.1f", effFPS)) fps (\(fiMode.uppercased()))\n"
+        text += "• Storage:   UMA Zero-Copy Shared (\(colorMode))\n"
+        text += "• Processed: \(stats.frameCount) frames"
+
+        label.stringValue = text
     }
 
     @objc private func showSpeedMenu(_ sender: NSButton) {
@@ -1462,16 +1696,43 @@ class PlayerWindow: NSWindowController, NSWindowDelegate, MPVControllerDelegate,
         }
 
         // ── MetalFX Super-Resolution badge ──
-        if videoView.videoLayer.currentMetalFXMode != "off" {
+        let superResSetting = UserDefaults.standard.string(forKey: "metalFXSuperResolution") ?? "auto"
+        let isSpatialSupported = UniversalMetalRuntime.supportsMetalFXSpatial()
+        let drawableSize = videoView.videoLayer.drawableSize
+        let targetW = Int(drawableSize.width) > 0 ? Int(drawableSize.width) : (info.width > 0 ? Int(info.width) : 1920)
+        let targetH = Int(drawableSize.height) > 0 ? Int(drawableSize.height) : (info.height > 0 ? Int(info.height) : 1080)
+        let srcW = info.width > 0 ? info.width : 1920
+        let srcH = info.height > 0 ? info.height : 1080
+
+        let isMetalFXActive = UniversalMetalRuntime.shouldApplyMetalFXSuperResolution(
+            mode: superResSetting,
+            sourceWidth: srcW,
+            sourceHeight: srcH,
+            targetWidth: targetW,
+            targetHeight: targetH,
+            isDeviceSupported: isSpatialSupported
+        )
+
+        if isMetalFXActive {
             badgeStack.addArrangedSubview(makeFormatBadge("MetalFX",
                 bg: NSColor(red: 0.15, green: 0.55, blue: 0.95, alpha: 0.9)))
         }
 
         // ── Frame Interpolation badge ──
-        if videoView.videoLayer.currentFrameInterpolationMode != "off" {
+        let fiSetting = UserDefaults.standard.string(forKey: "metalFXFrameInterpolation") ?? "off"
+        let isLowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
+        let srcFPS = info.fps > 0 ? info.fps : 24.0
+        let isFIActive = UniversalMetalRuntime.shouldApplyFrameInterpolation(
+            mode: fiSetting,
+            sourceFPS: srcFPS,
+            isLowPowerMode: isLowPower,
+            isDeviceSupported: isSpatialSupported
+        )
+
+        if isFIActive {
             let effFPS = UniversalMetalRuntime.effectiveInterpolatedFPS(
-                sourceFPS: info.fps,
-                mode: videoView.videoLayer.currentFrameInterpolationMode,
+                sourceFPS: srcFPS,
+                mode: fiSetting,
                 displayRefreshRate: 120.0
             )
             badgeStack.addArrangedSubview(makeFormatBadge(String(format: "%.0f FPS", effFPS),
@@ -1766,6 +2027,10 @@ class PlayerWindow: NSWindowController, NSWindowDelegate, MPVControllerDelegate,
         if isShift {
             if event.keyCode == 0 { // A
                 cycleAspectOverride()
+                return true
+            }
+            if event.keyCode == 46 { // M (Shift+M)
+                toggleTelemetryHUD()
                 return true
             }
         }

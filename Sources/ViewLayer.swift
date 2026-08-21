@@ -170,10 +170,27 @@ class ViewLayer: CAMetalLayer {
     private(set) var currentMetalFXMode: String = "off"
     private(set) var currentFrameInterpolationMode: String = "off"
     private(set) var currentAIDenoiseMode: String = "off"
+    private(set) var lastScalerRenderTimeMs: Double = 0.0
+    private(set) var totalUpscaledFramesCount: UInt64 = 0
+    private(set) var activeInputSize: (width: Int, height: Int) = (0, 0)
+    private(set) var activeOutputSize: (width: Int, height: Int) = (0, 0)
+
+    var liveTelemetryStats: (mode: String, inputW: Int, inputH: Int, outputW: Int, outputH: Int, latencyMs: Double, frameCount: UInt64) {
+        return (
+            mode: currentMetalFXMode,
+            inputW: activeInputSize.width > 0 ? activeInputSize.width : surfaceWidth,
+            inputH: activeInputSize.height > 0 ? activeInputSize.height : surfaceHeight,
+            outputW: activeOutputSize.width > 0 ? activeOutputSize.width : Int(drawableSize.width),
+            outputH: activeOutputSize.height > 0 ? activeOutputSize.height : Int(drawableSize.height),
+            latencyMs: lastScalerRenderTimeMs,
+            frameCount: totalUpscaledFramesCount
+        )
+    }
 
     var metalFXStatusString: String {
         if currentMetalFXMode == "off" { return "Off (Standard)" }
-        return "MetalFX \(currentMetalFXMode.capitalized) (\(surfaceWidth)×\(surfaceHeight) → \(Int(drawableSize.width))×\(Int(drawableSize.height)))"
+        let latencyStr = lastScalerRenderTimeMs > 0 ? String(format: " [%.1fms]", lastScalerRenderTimeMs) : ""
+        return "MetalFX \(currentMetalFXMode.capitalized) (\(surfaceWidth)×\(surfaceHeight) → \(Int(drawableSize.width))×\(Int(drawableSize.height)))\(latencyStr)"
     }
 
     var frameInterpolationStatusString: String {
@@ -870,12 +887,20 @@ class ViewLayer: CAMetalLayer {
                 currentMetalFXMode = "spatial"
                 scaler.colorTexture = videoTexture
                 scaler.outputTexture = drawable.texture
+                let startStamp = CACurrentMediaTime()
                 scaler.encode(commandBuffer: cmdBuf)
 
                 cmdBuf.present(drawable)
-                cmdBuf.addCompletedHandler { cb in
+                cmdBuf.addCompletedHandler { [weak self] cb in
+                    guard let self = self else { return }
                     if let err = cb.error {
                         NSLog("[ViewLayer] MetalFX command buffer failed: %@", String(describing: err))
+                    } else {
+                        let elapsed = (CACurrentMediaTime() - startStamp) * 1000.0
+                        self.lastScalerRenderTimeMs = elapsed
+                        self.totalUpscaledFramesCount &+= 1
+                        self.activeInputSize = (videoTexture.width, videoTexture.height)
+                        self.activeOutputSize = (targetWidth, targetHeight)
                     }
                 }
                 cmdBuf.commit()
@@ -885,6 +910,7 @@ class ViewLayer: CAMetalLayer {
         }
 
         currentMetalFXMode = "off"
+        lastScalerRenderTimeMs = 0.0
 
         // ── Standard Metal 3 Render Pass (Fallback) ──
         renderPassDesc.colorAttachments[0].texture = drawable.texture
