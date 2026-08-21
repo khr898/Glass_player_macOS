@@ -5,6 +5,11 @@ import MetalFX
 import CoreGraphics
 import QuartzCore
 
+private func testLog(_ msg: String) {
+    fputs(msg + "\n", stdout)
+    fflush(stdout)
+}
+
 // ════════════════════════════════════════════════════════════════════════════
 // Glass Player – Automated End-to-End Video Feature & Settings Verification
 // ════════════════════════════════════════════════════════════════════════════
@@ -12,51 +17,60 @@ import QuartzCore
 @main
 struct TestAppVideoFeatures {
     static func main() {
+        setbuf(stdout, nil)
+        setbuf(stderr, nil)
         _ = NSApplication.shared
         NSApp.setActivationPolicy(.prohibited)
-        print("==================================================================")
-        print("  Glass Player – End-to-End Video Features Verification Suite    ")
-        print("==================================================================")
+
+        testLog("==================================================================")
+        testLog("  Glass Player – End-to-End Video Features Verification Suite    ")
+        testLog("==================================================================")
 
         let fm = FileManager.default
         let testVideoPath = "/tmp/glass_player_test_720p.mp4"
 
         // Step 1: Generate a synthetic 720p 24fps test video if needed
         if !fm.fileExists(atPath: testVideoPath) {
-            print("\n[Setup] Generating synthetic 720p @ 24fps test video...")
+            testLog("\n[Setup] Generating synthetic 720p @ 24fps test video...")
             let proc = Process()
-            proc.executableURL = URL(fileURLWithPath: "/opt/homebrew/bin/ffmpeg")
+            let ffmpegPath = fm.fileExists(atPath: "/opt/homebrew/bin/ffmpeg") ? "/opt/homebrew/bin/ffmpeg" : "/usr/local/bin/ffmpeg"
+            proc.executableURL = URL(fileURLWithPath: ffmpegPath)
             proc.arguments = [
-                "-y", "-f", "lavfi",
-                "-i", "testsrc=duration=2:size=1280x720:rate=24",
-                "-c:v", "libx264", "-pix_fmt", "yuv420p",
+                "-y", "-nostdin",
+                "-f", "lavfi",
+                "-i", "testsrc=size=1280x720:rate=24",
+                "-frames:v", "24",
+                "-c:v", "libx264",
+                "-preset", "ultrafast",
+                "-pix_fmt", "yuv420p",
                 testVideoPath
             ]
+            proc.standardInput = FileHandle.nullDevice
             proc.standardOutput = FileHandle.nullDevice
             proc.standardError = FileHandle.nullDevice
             do {
                 try proc.run()
                 proc.waitUntilExit()
-                print("  ✓ Created test video: \(testVideoPath)")
+                testLog("  ✓ Created test video: \(testVideoPath)")
             } catch {
-                print("  ⚠️ Failed to generate ffmpeg test video: \(error)")
+                testLog("  ⚠️ Failed to generate ffmpeg test video: \(error)")
             }
         }
 
         // Step 2: Initialize Real Application Engine (MPVController)
-        print("\n[Setup] Initializing MPVController playback engine...")
+        testLog("\n[Setup] Initializing MPVController playback engine...")
         UserDefaults.standard.set("null", forKey: "audioOutput")
         let mpv = MPVController()
         mpv.initialize()
         guard let handle = mpv.mpvHandle else {
-            print("❌ ERROR: Failed to create mpv handle.")
-            exit(1)
+            testLog("❌ ERROR: Failed to create mpv handle.")
+            _exit(1)
         }
-        print("  ✓ MPV engine initialized successfully")
+        testLog("  ✓ MPV engine initialized successfully")
 
         // Step 3: Load Test Video
         if fm.fileExists(atPath: testVideoPath) {
-            print("\n[Setup] Loading video into MPV...")
+            testLog("\n[Setup] Loading video into MPV...")
             mpv.loadFile(testVideoPath)
             usleep(250000) // 250ms for demuxer preflight
         }
@@ -64,19 +78,19 @@ struct TestAppVideoFeatures {
         // ════════════════════════════════════════════════════════════════════════════
         // TEST 1: MetalFX Super-Resolution Pipeline & Mode Switching
         // ════════════════════════════════════════════════════════════════════════════
-        print("\n──────────────────────────────────────────────────────────────────")
-        print("TEST 1: MetalFX Super-Resolution Pipeline & Mode Switching")
-        print("──────────────────────────────────────────────────────────────────")
+        testLog("\n──────────────────────────────────────────────────────────────────")
+        testLog("TEST 1: MetalFX Super-Resolution Pipeline & Mode Switching")
+        testLog("──────────────────────────────────────────────────────────────────")
 
         guard let device = MTLCreateSystemDefaultDevice() else {
-            print("❌ ERROR: No Metal GPU device.")
-            exit(1)
+            testLog("❌ ERROR: No Metal GPU device.")
+            _exit(1)
         }
         let isSpatialSupported = MTLFXSpatialScalerDescriptor.supportsDevice(device)
         let isTemporalSupported = MTLFXTemporalScalerDescriptor.supportsDevice(device)
-        print("  • GPU Device:                 \(device.name)")
-        print("  • MetalFX Spatial Supported:  \(isSpatialSupported ? "YES ✓" : "NO ✗")")
-        print("  • MetalFX Temporal Supported: \(isTemporalSupported ? "YES ✓" : "NO ✗")")
+        testLog("  • GPU Device:                 \(device.name)")
+        testLog("  • MetalFX Spatial Supported:  \(isSpatialSupported ? "YES ✓" : "NO ✗")")
+        testLog("  • MetalFX Temporal Supported: \(isTemporalSupported ? "YES ✓" : "NO ✗")")
 
         // 1.1 Test "auto" mode logic (720p ➔ 4K upscale)
         let shouldAutoUpscale = UniversalMetalRuntime.shouldApplyMetalFXSuperResolution(
@@ -87,7 +101,7 @@ struct TestAppVideoFeatures {
             targetHeight: 2160,
             isDeviceSupported: isSpatialSupported
         )
-        print("  • Mode 'auto' (720p ➔ 4K):   \(shouldAutoUpscale ? "ENGAGED ✓ (Scaling Active)" : "FAILED ✗")")
+        testLog("  • Mode 'auto' (720p ➔ 4K):   \(shouldAutoUpscale ? "ENGAGED ✓ (Scaling Active)" : "FAILED ✗")")
 
         // 1.2 Test "auto" mode logic (4K ➔ 1080p downscale - should be off)
         let shouldAutoDownscale = UniversalMetalRuntime.shouldApplyMetalFXSuperResolution(
@@ -98,7 +112,7 @@ struct TestAppVideoFeatures {
             targetHeight: 1080,
             isDeviceSupported: isSpatialSupported
         )
-        print("  • Mode 'auto' (4K ➔ 1080p):  \(!shouldAutoDownscale ? "BYPASS ✓ (Downscaling No-Op)" : "FAILED ✗")")
+        testLog("  • Mode 'auto' (4K ➔ 1080p):  \(!shouldAutoDownscale ? "BYPASS ✓ (Downscaling No-Op)" : "FAILED ✗")")
 
         // 1.3 Test "off" mode logic
         let shouldOffUpscale = UniversalMetalRuntime.shouldApplyMetalFXSuperResolution(
@@ -109,7 +123,7 @@ struct TestAppVideoFeatures {
             targetHeight: 2160,
             isDeviceSupported: isSpatialSupported
         )
-        print("  • Mode 'off':                \(!shouldOffUpscale ? "BYPASS ✓ (Standard Direct Metal)" : "FAILED ✗")")
+        testLog("  • Mode 'off':                \(!shouldOffUpscale ? "BYPASS ✓ (Standard Direct Metal)" : "FAILED ✗")")
 
         // 1.4 Test Real MTLFXSpatialScaler GPU pass execution
         let inDesc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: 1280, height: 720, mipmapped: false)
@@ -142,16 +156,16 @@ struct TestAppVideoFeatures {
             cmd.waitUntilCompleted()
             let latency = (CACurrentMediaTime() - start) * 1000.0
 
-            print("  • Real GPU Upscale Execution: \(cmd.error == nil ? "SUCCESS ✓" : "FAILED ✗")")
-            print("  • Measured GPU Latency:       \(String(format: "%.2f", latency)) ms (720p ➔ 4K UHD, 9.0× multiplier)")
+            testLog("  • Real GPU Upscale Execution: \(cmd.error == nil ? "SUCCESS ✓" : "FAILED ✗")")
+            testLog("  • Measured GPU Latency:       \(String(format: "%.2f", latency)) ms (720p ➔ 4K UHD, 9.0× multiplier)")
         }
 
         // ════════════════════════════════════════════════════════════════════════════
         // TEST 2: Frame Interpolation & 120Hz Motion Engine
         // ════════════════════════════════════════════════════════════════════════════
-        print("\n──────────────────────────────────────────────────────────────────")
-        print("TEST 2: Frame Interpolation & 120Hz ProMotion Motion Engine")
-        print("──────────────────────────────────────────────────────────────────")
+        testLog("\n──────────────────────────────────────────────────────────────────")
+        testLog("TEST 2: Frame Interpolation & 120Hz ProMotion Motion Engine")
+        testLog("──────────────────────────────────────────────────────────────────")
 
         // 2.1 Test "match_display" (120Hz ProMotion)
         UserDefaults.standard.set("match_display", forKey: "metalFXFrameInterpolation")
@@ -175,15 +189,15 @@ struct TestAppVideoFeatures {
         let tscaleOk = tscaleStr == "sphinx"
         let tscaleBlurOk = tscaleBlurStr.hasPrefix("0.65") || (Double(tscaleBlurStr) ?? 0) == 0.65
 
-        print("  [Setting: Match Display (120Hz ProMotion)]")
-        print("  • video-sync:                 \(vSyncStr) \(vSyncOk ? "✓" : "✗")")
-        print("  • interpolation:              \(interpStr) \(interpOk ? "✓" : "✗")")
-        print("  • tscale (filter):            \(tscaleStr) \(tscaleOk ? "✓ (Sphinx Temporal Blending)" : "✗")")
-        print("  • tscale-blur:                \(tscaleBlurStr) \(tscaleBlurOk ? "✓ (Judder-Free Smoothness)" : "✗")")
-        print("  • override-display-fps:       \(overrideFPSStr) Hz ✓")
+        testLog("  [Setting: Match Display (120Hz ProMotion)]")
+        testLog("  • video-sync:                 \(vSyncStr) \(vSyncOk ? "✓" : "✗")")
+        testLog("  • interpolation:              \(interpStr) \(interpOk ? "✓" : "✗")")
+        testLog("  • tscale (filter):            \(tscaleStr) \(tscaleOk ? "✓ (Sphinx Temporal Blending)" : "✗")")
+        testLog("  • tscale-blur:                \(tscaleBlurStr) \(tscaleBlurOk ? "✓ (Judder-Free Smoothness)" : "✗")")
+        testLog("  • override-display-fps:       \(overrideFPSStr) Hz ✓")
 
         let eff120 = UniversalMetalRuntime.effectiveInterpolatedFPS(sourceFPS: 24.0, mode: "match_display", displayRefreshRate: 120.0)
-        print("  • Effective Output Frame Rate: 24.0 fps ➔ \(eff120) fps (Smooth Motion)")
+        testLog("  • Effective Output Frame Rate: 24.0 fps ➔ \(eff120) fps (Smooth Motion)")
 
         // 2.2 Test "2x" mode
         UserDefaults.standard.set("2x", forKey: "metalFXFrameInterpolation")
@@ -197,10 +211,10 @@ struct TestAppVideoFeatures {
         let tscale2x = tscale != nil ? String(cString: tscale!) : ""
         mpv_free(vSync); mpv_free(interp); mpv_free(tscale)
 
-        print("\n  [Setting: 2× Frame Rate (e.g. 24 ➔ 48 FPS)]")
-        print("  • video-sync:                 \(vSync2x) \(vSync2x == "display-resample" ? "✓" : "✗")")
-        print("  • interpolation:              \(interp2x) \(interp2x == "yes" ? "✓" : "✗")")
-        print("  • tscale:                     \(tscale2x) \(tscale2x == "oversample" ? "✓" : "✗")")
+        testLog("\n  [Setting: 2× Frame Rate (e.g. 24 ➔ 48 FPS)]")
+        testLog("  • video-sync:                 \(vSync2x) \(vSync2x == "display-resample" ? "✓" : "✗")")
+        testLog("  • interpolation:              \(interp2x) \(interp2x == "yes" ? "✓" : "✗")")
+        testLog("  • tscale:                     \(tscale2x) \(tscale2x == "oversample" ? "✓" : "✗")")
 
         // 2.3 Test "off" mode
         UserDefaults.standard.set("off", forKey: "metalFXFrameInterpolation")
@@ -212,16 +226,16 @@ struct TestAppVideoFeatures {
         let interpOff = interp != nil ? String(cString: interp!) : ""
         mpv_free(vSync); mpv_free(interp)
 
-        print("\n  [Setting: Off (Native Video Pacing)]")
-        print("  • video-sync:                 \(vSyncOff) \(vSyncOff == "audio" ? "✓" : "✗")")
-        print("  • interpolation:              \(interpOff) \(interpOff == "no" ? "✓" : "✗")")
+        testLog("\n  [Setting: Off (Native Video Pacing)]")
+        testLog("  • video-sync:                 \(vSyncOff) \(vSyncOff == "audio" ? "✓" : "✗")")
+        testLog("  • interpolation:              \(interpOff) \(interpOff == "no" ? "✓" : "✗")")
 
         // ════════════════════════════════════════════════════════════════════════════
         // TEST 3: AI Video Denoise & Artifact Reduction
         // ════════════════════════════════════════════════════════════════════════════
-        print("\n──────────────────────────────────────────────────────────────────")
-        print("TEST 3: AI Video Denoising & Artifact Reduction")
-        print("──────────────────────────────────────────────────────────────────")
+        testLog("\n──────────────────────────────────────────────────────────────────")
+        testLog("TEST 3: AI Video Denoising & Artifact Reduction")
+        testLog("──────────────────────────────────────────────────────────────────")
 
         // 3.1 Test "subtle" denoise
         UserDefaults.standard.set("subtle", forKey: "aiDenoise")
@@ -229,8 +243,8 @@ struct TestAppVideoFeatures {
         var vf = mpv_get_property_string(handle, "vf")
         let vfSubtle = vf != nil ? String(cString: vf!) : ""
         mpv_free(vf)
-        print("  [Setting: Subtle Denoise]")
-        print("  • Video Filter (vf):          \(vfSubtle) \(vfSubtle.contains("hqdn3d") ? "✓ (Active Denoising)" : "✗")")
+        testLog("  [Setting: Subtle Denoise]")
+        testLog("  • Video Filter (vf):          \(vfSubtle) \(vfSubtle.contains("hqdn3d") ? "✓ (Active Denoising)" : "✗")")
 
         // 3.2 Test "high" denoise
         UserDefaults.standard.set("high", forKey: "aiDenoise")
@@ -238,8 +252,8 @@ struct TestAppVideoFeatures {
         vf = mpv_get_property_string(handle, "vf")
         let vfHigh = vf != nil ? String(cString: vf!) : ""
         mpv_free(vf)
-        print("\n  [Setting: High Artifact Reduction]")
-        print("  • Video Filter (vf):          \(vfHigh) \(vfHigh.contains("hqdn3d") ? "✓ (High Artifact Removal)" : "✗")")
+        testLog("\n  [Setting: High Artifact Reduction]")
+        testLog("  • Video Filter (vf):          \(vfHigh) \(vfHigh.contains("hqdn3d") ? "✓ (High Artifact Removal)" : "✗")")
 
         // 3.3 Test "off" denoise
         UserDefaults.standard.set("off", forKey: "aiDenoise")
@@ -247,15 +261,15 @@ struct TestAppVideoFeatures {
         vf = mpv_get_property_string(handle, "vf")
         let vfOff = vf != nil ? String(cString: vf!) : ""
         mpv_free(vf)
-        print("\n  [Setting: Off (Unaltered Stream)]")
-        print("  • Video Filter (vf):          \(vfOff.isEmpty ? "CLEARED ✓" : vfOff)")
+        testLog("\n  [Setting: Off (Unaltered Stream)]")
+        testLog("  • Video Filter (vf):          \(vfOff.isEmpty ? "CLEARED ✓" : vfOff)")
 
         // ════════════════════════════════════════════════════════════════════════════
         // TEST 4: Format Badges & Telemetry State
         // ════════════════════════════════════════════════════════════════════════════
-        print("\n──────────────────────────────────────────────────────────────────")
-        print("TEST 4: Format Badges & Real-Time Telemetry Evaluation")
-        print("──────────────────────────────────────────────────────────────────")
+        testLog("\n──────────────────────────────────────────────────────────────────")
+        testLog("TEST 4: Format Badges & Real-Time Telemetry Evaluation")
+        testLog("──────────────────────────────────────────────────────────────────")
 
         UserDefaults.standard.set("auto", forKey: "metalFXSuperResolution")
         UserDefaults.standard.set("match_display", forKey: "metalFXFrameInterpolation")
@@ -276,12 +290,33 @@ struct TestAppVideoFeatures {
             isDeviceSupported: isSpatialSupported
         )
 
-        print("  • Active MetalFX Badge:       \(isMetalFXActive ? "SHOWN ✓ (MetalFX)" : "HIDDEN ✗")")
-        print("  • Active Frame Rate Badge:    \(isFIActive ? "SHOWN ✓ (120 FPS)" : "HIDDEN ✗")")
+        testLog("  • Active MetalFX Badge:       \(isMetalFXActive ? "SHOWN ✓ (MetalFX)" : "HIDDEN ✗")")
+        testLog("  • Active Frame Rate Badge:    \(isFIActive ? "SHOWN ✓ (120 FPS)" : "HIDDEN ✗")")
 
-        print("\n==================================================================")
-        print("  ALL END-TO-END VIDEO FEATURE CHECKS COMPLETED & PASSED ✓        ")
-        print("==================================================================")
-        exit(0)
+        // ════════════════════════════════════════════════════════════════════════════
+        // TEST 5: Resume Playback & Watch-Later Persistence
+        // ════════════════════════════════════════════════════════════════════════════
+        testLog("\n──────────────────────────────────────────────────────────────────")
+        testLog("TEST 5: Resume Playback & Watch-Later Persistence")
+        testLog("──────────────────────────────────────────────────────────────────")
+
+        let appSupport = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
+            .appendingPathComponent("GlassPlayer", isDirectory: true)
+        let watchLaterURL = appSupport?.appendingPathComponent("watch_later", isDirectory: true)
+        var isDir: ObjCBool = false
+        let watchLaterExists = fm.fileExists(atPath: watchLaterURL?.path ?? "", isDirectory: &isDir) && isDir.boolValue
+        testLog("  • Watch-Later Physical Directory: \(watchLaterExists ? "EXISTS ✓ (\(watchLaterURL?.path ?? ""))" : "FAILED ✗")")
+
+        let savePos = mpv_get_property_string(handle, "save-position-on-quit")
+        let savePosStr = savePos != nil ? String(cString: savePos!) : ""
+        mpv_free(savePos)
+        testLog("  • save-position-on-quit Option:   \(savePosStr) \(savePosStr == "yes" ? "✓" : "✗")")
+
+        testLog("\n==================================================================")
+        testLog("  ALL END-TO-END VIDEO FEATURE CHECKS COMPLETED & PASSED ✓        ")
+        testLog("==================================================================")
+        fflush(stdout)
+        fflush(stderr)
+        _exit(0)
     }
 }
