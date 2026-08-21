@@ -1,4 +1,5 @@
 import Foundation
+import AppKit
 import Metal
 import MetalFX
 import CoreGraphics
@@ -11,6 +12,8 @@ import QuartzCore
 @main
 struct TestAppVideoFeatures {
     static func main() {
+        _ = NSApplication.shared
+        NSApp.setActivationPolicy(.prohibited)
         print("==================================================================")
         print("  Glass Player – End-to-End Video Features Verification Suite    ")
         print("==================================================================")
@@ -42,6 +45,7 @@ struct TestAppVideoFeatures {
 
         // Step 2: Initialize Real Application Engine (MPVController)
         print("\n[Setup] Initializing MPVController playback engine...")
+        UserDefaults.standard.set("null", forKey: "audioOutput")
         let mpv = MPVController()
         mpv.initialize()
         guard let handle = mpv.mpvHandle else {
@@ -156,8 +160,8 @@ struct TestAppVideoFeatures {
         var vSync = mpv_get_property_string(handle, "video-sync")
         var interp = mpv_get_property_string(handle, "interpolation")
         var tscale = mpv_get_property_string(handle, "tscale")
-        var tscaleBlur = mpv_get_property_string(handle, "tscale-blur")
-        var overrideFPS = mpv_get_property_string(handle, "override-display-fps")
+        let tscaleBlur = mpv_get_property_string(handle, "tscale-blur")
+        let overrideFPS = mpv_get_property_string(handle, "override-display-fps")
 
         let vSyncStr = vSync != nil ? String(cString: vSync!) : ""
         let interpStr = interp != nil ? String(cString: interp!) : ""
@@ -278,5 +282,6 @@ struct TestAppVideoFeatures {
         print("\n==================================================================")
         print("  ALL END-TO-END VIDEO FEATURE CHECKS COMPLETED & PASSED ✓        ")
         print("==================================================================")
+        exit(0)
     }
 }

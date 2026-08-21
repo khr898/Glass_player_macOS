@@ -276,7 +276,8 @@ class MPVController {
         setOption("force-window", "no")
 
         // Audio
-        setOption("ao", "avfoundation")
+        let aoChoice = UserDefaults.standard.string(forKey: "audioOutput") ?? "avfoundation"
+        setOption("ao", aoChoice)
         setOption("audio-channels", "auto")
         setOption("audio-spdif", "")
 
@@ -913,7 +914,7 @@ class MPVController {
         guard !paths.isEmpty else { return false }
 
         let joined = paths.joined(separator: ":")
-        guard let handle = mpvHandle else { return false }
+        guard mpvHandle != nil else { return false }
         // ponytail: use safe array API instead of interpolated command string —
         // avoids breakage if a shader path contains a quote or colon.
         command(["change-list", "glsl-shaders", "set", joined])
@@ -1065,7 +1066,7 @@ class MPVController {
                 // 2s timeout could fire while the thread was still inside
                 // mpv_wait_event, letting mpv_terminate_destroy free the handle
                 // out from under it → use-after-free. No timeout = no race.
-                _ = exitedSemaphore.wait()
+                exitedSemaphore.wait()
             }
             if let ctx = contextToDestroy {
                 mpv_render_context_set_update_callback(ctx, nil, nil)
