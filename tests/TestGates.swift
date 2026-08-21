@@ -111,6 +111,47 @@ struct TestRunner {
         }
         print("  ✓ Resume Playback & Watch-Later Gate Passed")
 
+        // Test 6: Remote URL Normalization & Spaces Gate
+        print("[TEST 6] Remote URL Normalization & Spaces Gate...")
+        let urlCases: [(input: String, expected: String)] = [
+            // Raw spaces in filename
+            ("http://localhost:8080/My Video File.mp4", "http://localhost:8080/My%20Video%20File.mp4"),
+            // Raw spaces in folder and filename
+            ("http://192.168.1.50:8080/Action Movies/My Video File.mp4", "http://192.168.1.50:8080/Action%20Movies/My%20Video%20File.mp4"),
+            // Already percent-encoded URL (from rclone serve http hrefs) -> must NOT become %2520!
+            ("http://localhost:8080/My%20Video%20File.mp4", "http://localhost:8080/My%20Video%20File.mp4"),
+            ("http://192.168.1.50:8080/Action%20Movies/My%20Video%20File.mp4", "http://192.168.1.50:8080/Action%20Movies/My%20Video%20File.mp4"),
+            // Raw brackets, spaces and unicode in URL
+            ("http://localhost:8080/Anime [1080p] 呪術/Episode 01.mkv", "http://localhost:8080/Anime%20%5B1080p%5D%20%E5%91%AA%E8%A1%93/Episode%2001.mkv"),
+            // Pre-encoded brackets, spaces and unicode
+            ("http://localhost:8080/Anime%20%5B1080p%5D%20%E5%91%AA%E8%A1%93/Episode%2001.mkv", "http://localhost:8080/Anime%20%5B1080p%5D%20%E5%91%AA%E8%A1%93/Episode%2001.mkv"),
+            // Missing scheme auto-detection
+            ("localhost:8080/My Video.mp4", "http://localhost:8080/My%20Video.mp4"),
+            ("192.168.1.100:8080/My Video.mp4", "http://192.168.1.100:8080/My%20Video.mp4"),
+            ("example.com/videos/My Video.mp4", "https://example.com/videos/My%20Video.mp4"),
+            // Local file paths untouched
+            ("/Users/user/Movies/My Video File.mp4", "/Users/user/Movies/My Video File.mp4"),
+            ("~/Movies/My Video File.mp4", "~/Movies/My Video File.mp4"),
+            // Query parameters with spaces/special characters
+            ("https://example.com/video?title=My Movie&res=1080", "https://example.com/video?title=My%20Movie&res=1080"),
+            // Literal percent sign in raw name vs encoded
+            ("http://localhost:8080/Top 100% Hits.mp4", "http://localhost:8080/Top%20100%25%20Hits.mp4"),
+            ("http://localhost:8080/Top%20100%25%20Hits.mp4", "http://localhost:8080/Top%20100%25%20Hits.mp4"),
+        ]
+
+        for (i, c) in urlCases.enumerated() {
+            let result = MPVController.normalizeInputURL(c.input)
+            assert(result == c.expected, "URL Case \(i) failed: input='\(c.input)' -> got '\(result)', expected '\(c.expected)'")
+            
+            // Idempotency check: normalizing multiple times must yield the exact same result
+            let doubleNormalized = MPVController.normalizeInputURL(result)
+            assert(doubleNormalized == c.expected, "URL Idempotency failed for Case \(i): result='\(result)' -> doubleNormalized='\(doubleNormalized)', expected '\(c.expected)'")
+
+            let tripleNormalized = MPVController.normalizeInputURL(doubleNormalized)
+            assert(tripleNormalized == c.expected, "URL Triple Idempotency failed for Case \(i): tripleNormalized='\(tripleNormalized)', expected '\(c.expected)'")
+        }
+        print("  ✓ Remote URL Normalization & Spaces Gate Passed")
+
         print("=== ALL TDD UNIT TESTS PASSED ===")
     }
 }

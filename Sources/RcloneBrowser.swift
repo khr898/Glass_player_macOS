@@ -363,18 +363,11 @@ class RcloneBrowser: NSWindowController, NSTableViewDelegate, NSTableViewDataSou
         var url = urlField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
         if url.isEmpty { return }
 
-        // Add scheme if missing (default http:// for localhost/local IPs, https:// for remote hosts)
-        if !url.contains("://") {
-            if url.hasPrefix("localhost") || url.hasPrefix("127.0.0.1") || url.hasPrefix("192.168.") || url.hasPrefix("10.") {
-                url = "http://" + url
-            } else {
-                url = "https://" + url
-            }
-        }
+        url = MPVController.normalizeInputURL(url)
         // Remove trailing slash
         while url.hasSuffix("/") { url.removeLast() }
 
-        guard let parsed = URL(string: url) ?? URL(string: url.addingPercentEncoding(withAllowedCharacters: .urlFragmentAllowed.union(.urlQueryAllowed).union(.urlPathAllowed)) ?? ""),
+        guard let parsed = URL(string: url),
               let scheme = parsed.scheme else {
             statusLabel.stringValue = "Invalid URL"
             return
@@ -446,10 +439,11 @@ class RcloneBrowser: NSWindowController, NSTableViewDelegate, NSTableViewDataSou
         } else {
             // Build full URL and play
             let fullUrl = baseUrl + currentPath + entry.href
+            let normalized = MPVController.normalizeInputURL(fullUrl)
             if let callback = onFileSelected {
-                callback(fullUrl)
+                callback(normalized)
             } else {
-                playerWindow?.loadUrl(fullUrl)
+                playerWindow?.loadUrl(normalized)
             }
             statusLabel.stringValue = "Playing: \(entry.name)"
         }
@@ -459,7 +453,8 @@ class RcloneBrowser: NSWindowController, NSTableViewDelegate, NSTableViewDataSou
 
     private func fetchDirectory() {
         let rawUrlString = baseUrl + currentPath
-        guard let url = URL(string: rawUrlString) ?? URL(string: rawUrlString.addingPercentEncoding(withAllowedCharacters: .urlFragmentAllowed.union(.urlQueryAllowed).union(.urlPathAllowed)) ?? "") else {
+        let normalizedUrlString = MPVController.normalizeInputURL(rawUrlString)
+        guard let url = URL(string: normalizedUrlString) else {
             statusLabel.stringValue = "Invalid URL"
             return
         }
@@ -468,7 +463,7 @@ class RcloneBrowser: NSWindowController, NSTableViewDelegate, NSTableViewDataSou
         currentTask?.cancel()
 
         statusLabel.stringValue = "Loading..."
-        pathLabel.stringValue = currentPath
+        pathLabel.stringValue = currentPath.removingPercentEncoding ?? currentPath
         backButton.isEnabled = !pathHistory.isEmpty
         upButton.isEnabled = currentPath != "/"
         placeholderLabel.isHidden = true

@@ -328,7 +328,7 @@ class PlayerWindow: NSWindowController, NSWindowDelegate, MPVControllerDelegate,
 
     func loadUrl(_ url: String) {
         mpv.writeWatchLaterConfig()
-        let cleaned = normalizeInputURL(url)
+        let cleaned = MPVController.normalizeInputURL(url)
         filePath = nil
         currentMediaSource = cleaned
         currentMediaIsURL = true
@@ -337,7 +337,9 @@ class PlayerWindow: NSWindowController, NSWindowDelegate, MPVControllerDelegate,
         window?.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
         mpv.loadUrl(cleaned)
-        titleLabel.stringValue = cleaned
+        let decodedName = (cleaned as NSString).lastPathComponent.removingPercentEncoding ?? cleaned
+        window?.title = decodedName
+        titleLabel.stringValue = decodedName
         setupThumbnailGenerator()
         applyDefaultSpeed()
     }
@@ -3217,22 +3219,7 @@ class PlayerWindow: NSWindowController, NSWindowDelegate, MPVControllerDelegate,
     }
 
     private func normalizeInputURL(_ value: String) -> String {
-        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return trimmed }
-        if trimmed.contains("://") {
-            if let encoded = trimmed.addingPercentEncoding(withAllowedCharacters: .urlFragmentAllowed.union(.urlQueryAllowed).union(.urlPathAllowed)) {
-                return encoded
-            }
-            return trimmed
-        }
-        if trimmed.hasPrefix("/") || trimmed.hasPrefix("~") {
-            return trimmed
-        }
-        let withScheme = "https://\(trimmed)"
-        if let encoded = withScheme.addingPercentEncoding(withAllowedCharacters: .urlFragmentAllowed.union(.urlQueryAllowed).union(.urlPathAllowed)) {
-            return encoded
-        }
-        return withScheme
+        return MPVController.normalizeInputURL(value)
     }
 
     /// Hide the preview popup

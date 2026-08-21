@@ -418,7 +418,7 @@ class MPVController {
     func loadUrl(_ url: String) {
         let trimmed = url.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
-        let normalized = normalizeInputURL(trimmed)
+        let normalized = Self.normalizeInputURL(trimmed)
         command(["loadfile", normalized])
         command(["set", "pause", "no"])
     }
@@ -1158,23 +1158,46 @@ class MPVController {
         }
     }
 
-    private func normalizeInputURL(_ value: String) -> String {
-        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+    static func normalizeInputURL(_ value: String) -> String {
+        var trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return trimmed }
-        if trimmed.contains("://") {
-            if let encoded = trimmed.addingPercentEncoding(withAllowedCharacters: .urlFragmentAllowed.union(.urlQueryAllowed).union(.urlPathAllowed)) {
-                return encoded
-            }
-            return trimmed
-        }
+
+        // Local file paths (absolute / or home ~) are returned as-is
         if trimmed.hasPrefix("/") || trimmed.hasPrefix("~") {
             return trimmed
         }
-        let withScheme = "https://\(trimmed)"
-        if let encoded = withScheme.addingPercentEncoding(withAllowedCharacters: .urlFragmentAllowed.union(.urlQueryAllowed).union(.urlPathAllowed)) {
+
+        // Add scheme if missing (default http:// for localhost / local IPs, https:// for remote hosts)
+        if !trimmed.contains("://") {
+            if trimmed.hasPrefix("localhost") || trimmed.hasPrefix("127.0.0.1") || trimmed.hasPrefix("192.168.") || trimmed.hasPrefix("10.") {
+                trimmed = "http://" + trimmed
+            } else {
+                trimmed = "https://" + trimmed
+            }
+        }
+
+        // Handle URL sanitization:
+        // Any '%' not followed by 2 hex digits (i.e. not a valid percent escape) is converted to '%25'
+        var sanitized = trimmed
+        if sanitized.contains("%") {
+            if let regex = try? NSRegularExpression(pattern: "%(?![0-9A-Fa-f]{2})", options: []) {
+                let range = NSRange(location: 0, length: (sanitized as NSString).length)
+                sanitized = regex.stringByReplacingMatches(in: sanitized, options: [], range: range, withTemplate: "%25")
+            }
+        }
+
+        // Allowed character set includes URL path, query, and fragment allowed characters, PLUS '%'
+        // so existing valid '%XX' sequences are preserved and not double-encoded.
+        var allowed = CharacterSet.urlFragmentAllowed
+            .union(.urlQueryAllowed)
+            .union(.urlPathAllowed)
+        allowed.insert(charactersIn: "%")
+
+        if let encoded = sanitized.addingPercentEncoding(withAllowedCharacters: allowed) {
             return encoded
         }
-        return withScheme
+
+        return sanitized
     }
 
     /// Set an mpv property at runtime (after mpv_initialize).
