@@ -104,6 +104,7 @@ mkdir -p "$APP_BUNDLE/Contents/MacOS"
 mkdir -p "$FRAMEWORKS_DIR"
 mkdir -p "$APP_BUNDLE/Contents/Resources/configs"
 mkdir -p "$APP_BUNDLE/Contents/Resources/shaders"
+mkdir -p "$APP_BUNDLE/Contents/Resources/filters"
 
 # Compile Metal Shaders
 METAL_SOURCE="$PROJECT_DIR/Sources/Shaders.metal"
@@ -120,6 +121,7 @@ echo -n "APPL????" > "$APP_BUNDLE/Contents/PkgInfo"
 
 [ -f "$ROOT_DIR/configs/mpv.conf" ] && cp "$ROOT_DIR/configs/mpv.conf" "$APP_BUNDLE/Contents/Resources/configs/"
 [ -d "$ROOT_DIR/shaders" ] && cp -R "$ROOT_DIR/shaders/." "$APP_BUNDLE/Contents/Resources/shaders/"
+[ -d "$ROOT_DIR/filters" ] && cp -R "$ROOT_DIR/filters/." "$APP_BUNDLE/Contents/Resources/filters/"
 
 # ─── Generate App Icon ─────────────────────────────────────────────────
 echo "=== Generating app icon ==="

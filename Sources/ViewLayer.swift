@@ -193,15 +193,32 @@ class ViewLayer: CAMetalLayer {
         return "MetalFX \(currentMetalFXMode.capitalized) (\(surfaceWidth)×\(surfaceHeight) → \(Int(drawableSize.width))×\(Int(drawableSize.height)))\(latencyStr)"
     }
 
+    var smoothMotionStatusString: String {
+        let preference = UserDefaults.standard.bool(forKey: "batterySaverMode")
+        if UniversalMetalRuntime.shouldEngageBatterySaver(userPreference: preference) {
+            return "Battery Saver (Audio Sync)"
+        }
+        let mode = UserDefaults.standard.string(forKey: "smoothMotion")
+            ?? UserDefaults.standard.string(forKey: "metalFXFrameInterpolation")
+            ?? "match_display"
+        if mode == "off" { return "Off (Native Cadence)" }
+        return "Active (\(mode.capitalized), Zero-Copy)"
+    }
+
+    var motionInterpolationStatusString: String {
+        let mode = UserDefaults.standard.string(forKey: "motionInterpolation") ?? "off"
+        if mode == "off" { return "Off (Direct Zero-Copy)" }
+        if mode == "svp" || mode == "ipc" { return "SVP 4 Mac (IPC Bridge)" }
+        if mode == "vapoursynth_60" || mode == "vpy" { return "VapourSynth 60 FPS (Optical Flow)" }
+        return mode.capitalized
+    }
+
     var frameInterpolationStatusString: String {
-        if currentFrameInterpolationMode == "off" { return "Off" }
-        let fps = mpv?.getVideoInfo().fps ?? 24.0
-        let effective = UniversalMetalRuntime.effectiveInterpolatedFPS(
-            sourceFPS: fps,
-            mode: currentFrameInterpolationMode,
-            displayRefreshRate: 120.0
-        )
-        return String(format: "%.1f FPS → %.1f FPS (MetalFX)", fps, effective)
+        let mi = motionInterpolationStatusString
+        if mi.starts(with: "Off") {
+            return smoothMotionStatusString
+        }
+        return "\(smoothMotionStatusString) | MEMC: \(mi)"
     }
 
     // MARK: - Initialization

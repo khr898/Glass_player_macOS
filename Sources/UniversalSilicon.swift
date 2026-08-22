@@ -306,6 +306,38 @@ struct UniversalMetalRuntime {
     }
 
     // ═══════════════════════════════════════════════════════════════════
+    // MARK: - Power Source Detection (AC vs Battery)
+    // ═══════════════════════════════════════════════════════════════════
+
+    static let powerSourceDidChangeNotification = Notification.Name("UniversalSiliconPowerSourceDidChange")
+
+    /// Check if the Mac is currently drawing power from an internal battery.
+    /// Returns false if plugged into AC wall power, or if running on a desktop Mac (Mac mini, Mac Studio, Mac Pro, iMac).
+    static func isRunningOnBattery() -> Bool {
+        guard let snapshot = IOPSCopyPowerSourcesInfo()?.takeRetainedValue() else {
+            return false
+        }
+        guard let sources = IOPSCopyPowerSourcesList(snapshot)?.takeRetainedValue() as? [CFTypeRef], !sources.isEmpty else {
+            return false
+        }
+        for source in sources {
+            if let desc = IOPSGetPowerSourceDescription(snapshot, source)?.takeUnretainedValue() as? [String: Any] {
+                if let state = desc[kIOPSPowerSourceStateKey] as? String, state == kIOPSBatteryPowerValue {
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
+    /// Whether battery-saver constraints should actually be applied.
+    /// Only returns true if the user enabled battery-saver mode AND the Mac is running on battery power.
+    static func shouldEngageBatterySaver(userPreference: Bool) -> Bool {
+        guard userPreference else { return false }
+        return isRunningOnBattery() || (ProcessInfo.processInfo.isLowPowerModeEnabled && isRunningOnBattery())
+    }
+
+    // ═══════════════════════════════════════════════════════════════════
     // MARK: - Metal 4 & MetalFX Capability Detection & Decision Gates
     // ═══════════════════════════════════════════════════════════════════
 
@@ -373,7 +405,45 @@ struct UniversalMetalRuntime {
         }
     }
 
-    /// Decision function: should Frame Interpolation be applied?
+    /// Decision function: should Smooth Motion (Judder-Free Display Resampling) be applied?
+    static func shouldApplySmoothMotion(
+        mode: String,
+        sourceFPS: Double,
+        isBatterySaverEngaged: Bool
+    ) -> Bool {
+        guard !isBatterySaverEngaged, sourceFPS > 0 else {
+            return false
+        }
+        let lowerMode = mode.lowercased()
+        switch lowerMode {
+        case "off":
+            return false
+        case "match_display", "oversample", "mitchell", "linear", "auto", "2x":
+            return true
+        default:
+            return false
+        }
+    }
+
+    /// Decision function: should Motion Interpolation (Frame Generation / MEMC) be applied?
+    static func shouldApplyMotionInterpolation(
+        mode: String,
+        sourceFPS: Double,
+        isBatterySaverEngaged: Bool
+    ) -> Bool {
+        guard !isBatterySaverEngaged, sourceFPS > 0 && sourceFPS < 100 else {
+            return false
+        }
+        let lowerMode = mode.lowercased()
+        switch lowerMode {
+        case "svp", "ipc", "vapoursynth_60", "vpy":
+            return true
+        default:
+            return false
+        }
+    }
+
+    /// Decision function: should Frame Interpolation be applied? (Legacy compatibility)
     static func shouldApplyFrameInterpolation(
         mode: String,
         sourceFPS: Double,
@@ -387,7 +457,7 @@ struct UniversalMetalRuntime {
         switch lowerMode {
         case "off":
             return false
-        case "2x", "match_display":
+        case "2x", "match_display", "oversample", "mitchell", "svp", "vapoursynth_60":
             return true
         default:
             return false
@@ -405,7 +475,9 @@ struct UniversalMetalRuntime {
         switch lowerMode {
         case "2x":
             return sourceFPS * 2.0
-        case "match_display":
+        case "vapoursynth_60":
+            return 60.0
+        case "match_display", "svp", "ipc":
             return displayRefreshRate > 0 ? displayRefreshRate : sourceFPS * 2.0
         default:
             return sourceFPS

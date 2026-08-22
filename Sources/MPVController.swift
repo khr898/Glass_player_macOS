@@ -1,13 +1,56 @@
 import Cocoa
 
-// ponytail: one app-data folder on macOS. Everything file-backed derives from this.
-private func appDataDir() -> URL {
-    let url = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
-        .appendingPathComponent("GlassPlayer", isDirectory: true)
-    if let url = url {
-        try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+// ---------------------------------------------------------------------------
+// MARK: - Centralized Self-Healing App Data & Storage Directories
+// ---------------------------------------------------------------------------
+
+/// Centralized, robust app-data and watch_later folder management.
+/// Automatically self-heals by creating missing directories with full intermediate paths.
+extension MPVController {
+    static func appDataDir() -> URL {
+        let fm = FileManager.default
+        if let appSupport = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask).first {
+            let gpDir = appSupport.appendingPathComponent("GlassPlayer", isDirectory: true)
+            do {
+                try fm.createDirectory(at: gpDir, withIntermediateDirectories: true)
+                return gpDir
+            } catch {
+                NSLog("[Storage] Failed creating Application Support directory: %@", error.localizedDescription)
+            }
+        }
+
+        // Fallback 1: ~/.config/GlassPlayer
+        let homeConfig = fm.homeDirectoryForCurrentUser
+            .appendingPathComponent(".config", isDirectory: true)
+            .appendingPathComponent("GlassPlayer", isDirectory: true)
+        do {
+            try fm.createDirectory(at: homeConfig, withIntermediateDirectories: true)
+            return homeConfig
+        } catch {
+            NSLog("[Storage] Failed creating .config directory: %@", error.localizedDescription)
+        }
+
+        // Fallback 2: Temporary directory
+        let tempDir = fm.temporaryDirectory.appendingPathComponent("GlassPlayer", isDirectory: true)
+        try? fm.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        return tempDir
     }
-    return url ?? FileManager.default.temporaryDirectory.appendingPathComponent("GlassPlayer", isDirectory: true)
+
+    @discardableResult
+    static func ensureWatchLaterDirectoryExists() -> URL {
+        let watchLaterURL = appDataDir().appendingPathComponent("watch_later", isDirectory: true)
+        var isDir: ObjCBool = false
+        let fm = FileManager.default
+        if !fm.fileExists(atPath: watchLaterURL.path, isDirectory: &isDir) || !isDir.boolValue {
+            do {
+                try fm.createDirectory(at: watchLaterURL, withIntermediateDirectories: true)
+                NSLog("[Storage] Created missing watch_later directory at: %@", watchLaterURL.path)
+            } catch {
+                NSLog("[Storage] Failed to create watch_later directory: %@", error.localizedDescription)
+            }
+        }
+        return watchLaterURL
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -282,8 +325,7 @@ class MPVController {
         setOption("audio-spdif", "")
 
         // Watch-later (auto-resume) — native mpv resume, same design as Windows port
-        let watchLaterURL = appDataDir().appendingPathComponent("watch_later", isDirectory: true)
-        try? FileManager.default.createDirectory(at: watchLaterURL, withIntermediateDirectories: true)
+        let watchLaterURL = Self.ensureWatchLaterDirectoryExists()
         let watchLaterDir = watchLaterURL.path
         setOption("watch-later-dir", watchLaterDir)
         setOption("watch-later-options", "start,vid,aid,sid,volume,speed")
@@ -291,12 +333,18 @@ class MPVController {
         setOption("save-position-on-quit", resumeEnabled ? "yes" : "no")
 
         // Network streaming, fast seek & in-memory zero disk cache
+        let cacheConfig = Self.slidingWindowCacheSettings()
         setOption("cache", "yes")
         setOption("cache-on-disk", "no")
         setOption("demuxer-cache-dir", "")
+        setOption("demuxer-seekable-cache", cacheConfig.seekableCache)
+        setOption("demuxer-max-bytes", cacheConfig.maxBytes)
+        setOption("demuxer-max-back-bytes", cacheConfig.maxBackBytes)
+        setOption("demuxer-readahead-secs", cacheConfig.readaheadSecs)
+        setOption("cache-secs", cacheConfig.cacheSecs)
         setOption("hr-seek-framedrop", "yes")
         setOption("force-seekable", "yes")
-        setOption("stream-lavf-o", "fflags=+fastseek,reconnect=1,reconnect_streamed=1,reconnect_delay_max=5")
+        setOption("stream-lavf-o", Self.streamOptionsForURL(isURL: true))
 
         // Volume max 200%
         setOption("volume-max", "200")
@@ -357,7 +405,21 @@ class MPVController {
         // 5. Start event loop
         startEventLoop()
 
+        // 6. Observe power state changes for AC/Battery dynamic switching
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(handlePowerSourceChanged),
+            name: UniversalMetalRuntime.powerSourceDidChangeNotification,
+            object: nil
+        )
+
         NSLog("[MPV] Initialized successfully")
+    }
+
+    @objc private func handlePowerSourceChanged() {
+        DispatchQueue.main.async { [weak self] in
+            self?.applyBatterySaverMode()
+        }
     }
 
     // MARK: - Shader Discovery
@@ -1200,6 +1262,58 @@ class MPVController {
         return sanitized
     }
 
+    /// Returns FFmpeg stream options for network vs local playback.
+    /// URL streams use reconnect=1,reconnect_at_eof=1,reconnect_delay_max=2 without reconnect_streamed=1
+    /// so that HTTP 206 Partial Content Range seeks jump immediately instead of draining linearly.
+    static func streamOptionsForURL(isURL: Bool) -> String {
+        if isURL {
+            return "fflags=+fastseek,reconnect=1,reconnect_at_eof=1,reconnect_delay_max=2"
+        } else {
+            return "fflags=+fastseek"
+        }
+    }
+
+    /// Agile sliding-window cache settings for remote streaming.
+    /// Caps RAM usage to ~150MB per window (safe for 8GB/16GB unified memory Macs)
+    /// while enabling instant seeking via demuxer-seekable-cache.
+    static func slidingWindowCacheSettings() -> (maxBytes: String, maxBackBytes: String, readaheadSecs: String, cacheSecs: String, seekableCache: String) {
+        return (
+            maxBytes: "150MiB",
+            maxBackBytes: "50MiB",
+            readaheadSecs: "20",
+            cacheSecs: "30",
+            seekableCache: "yes"
+        )
+    }
+
+    /// Apply dedicated streaming demuxer parameters for remote URLs vs local files.
+    func configureNetworkDemuxer(isURL: Bool) {
+        if isURL {
+            let config = Self.slidingWindowCacheSettings()
+            setPropertyString("demuxer-seekable-cache", config.seekableCache)
+            setPropertyString("demuxer-max-bytes", config.maxBytes)
+            setPropertyString("demuxer-max-back-bytes", config.maxBackBytes)
+            setPropertyString("demuxer-readahead-secs", config.readaheadSecs)
+            setPropertyString("cache-secs", config.cacheSecs)
+            setPropertyString("cache-on-disk", "no")
+            setPropertyString("force-seekable", "yes")
+            setPropertyString("stream-lavf-o", Self.streamOptionsForURL(isURL: true))
+        } else {
+            let ud = UserDefaults.standard
+            let cacheMB = (ud.object(forKey: "cacheSizeMB") as? String) ?? "150 MB"
+            let backMB = (ud.object(forKey: "cacheBackMB") as? String) ?? "50 MB"
+            let readahead = (ud.object(forKey: "readaheadSecs") as? String) ?? "20"
+            let cacheSecs = (ud.object(forKey: "cacheSecs") as? String) ?? "30"
+            setPropertyString("demuxer-seekable-cache", "yes")
+            setPropertyString("demuxer-max-bytes", cacheMB.replacingOccurrences(of: " MB", with: "MiB").replacingOccurrences(of: "MB", with: "MiB"))
+            setPropertyString("demuxer-max-back-bytes", backMB.replacingOccurrences(of: " MB", with: "MiB").replacingOccurrences(of: "MB", with: "MiB"))
+            setPropertyString("demuxer-readahead-secs", readahead)
+            setPropertyString("cache-secs", cacheSecs)
+            setPropertyString("cache-on-disk", "no")
+            setPropertyString("stream-lavf-o", Self.streamOptionsForURL(isURL: false))
+        }
+    }
+
     /// Set an mpv property at runtime (after mpv_initialize).
     /// Use this for live settings changes from the Settings UI.
     func setPropertyString(_ name: String, _ value: String) {
@@ -1297,8 +1411,8 @@ class MPVController {
             if s.key == "reconnect" {
                 let enabled = (raw as? Bool) ?? true
                 let streamOpts = enabled
-                    ? "fflags=+fastseek,reconnect=1,reconnect_streamed=1,reconnect_delay_max=5"
-                    : "fflags=+fastseek"
+                    ? Self.streamOptionsForURL(isURL: true)
+                    : Self.streamOptionsForURL(isURL: false)
                 setPropertyString("stream-lavf-o", streamOpts)
                 continue
             }
@@ -1326,63 +1440,131 @@ class MPVController {
         // Battery-saver video-sync (opt-in, default off). Applies last so the
         // user's explicit toggle wins over the high-quality profile defaults.
         applyBatterySaverMode()
-        applyMetalFXFrameInterpolation()
+        applySmoothMotion()
+        applyMotionInterpolation()
         applyAIDenoise()
     }
 
     /// Apply battery-saver video-sync mode (opt-in setting, default off).
-    /// On: video-sync=audio + interpolation=no — renders at source fps, no
-    /// display-resample interpolation passes → fewest GPU wakeups on battery.
-    /// Trade-off: motion judder on non-integer fps displays (quality reduction).
-    /// Off: display-resample + interpolation=yes (profile=high-quality default).
-    /// Called at init and from SettingsWindow when the toggle changes.
+    /// Only active when the user enabled battery-saver mode AND the Mac is running on battery power.
+    /// When plugged into AC power, full high-quality smooth motion is automatically preserved.
     func applyBatterySaverMode() {
-        let enabled = UserDefaults.standard.bool(forKey: "batterySaverMode")
-        if enabled {
+        let preference = UserDefaults.standard.bool(forKey: "batterySaverMode")
+        let shouldEngage = UniversalMetalRuntime.shouldEngageBatterySaver(userPreference: preference)
+        if shouldEngage {
             setPropertyString("video-sync", "audio")
             setPropertyString("interpolation", "no")
-            NSLog("[MPV] Battery-saver mode ON (video-sync=audio, interpolation=no)")
+            NSLog("[MPV] Battery-saver mode ACTIVE on battery power (video-sync=audio, interpolation=no)")
         } else {
-            applyMetalFXFrameInterpolation()
+            if preference && !UniversalMetalRuntime.isRunningOnBattery() {
+                NSLog("[MPV] Battery-saver setting ON, but connected to AC power — preserving high-quality smooth motion")
+            }
+            applySmoothMotion()
+            applyMotionInterpolation()
         }
     }
 
-    /// Configure motion interpolation and frame pacing for butter-smooth 120Hz playback.
-    func applyMetalFXFrameInterpolation() {
-        if UserDefaults.standard.bool(forKey: "batterySaverMode") {
+    /// Configure judder-free temporal resampling for 60Hz and 120Hz displays.
+    /// Operates 100% within the direct zero-copy GPU pipeline (hwdec=videotoolbox).
+    func applySmoothMotion() {
+        let preference = UserDefaults.standard.bool(forKey: "batterySaverMode")
+        if UniversalMetalRuntime.shouldEngageBatterySaver(userPreference: preference) {
             setPropertyString("video-sync", "audio")
             setPropertyString("interpolation", "no")
             return
         }
 
-        let mode = UserDefaults.standard.string(forKey: "metalFXFrameInterpolation") ?? "off"
-        let maxRefresh = NSScreen.main?.maximumFramesPerSecond ?? 120
+        // Support both smoothMotion and legacy metalFXFrameInterpolation keys
+        let mode = UserDefaults.standard.string(forKey: "smoothMotion")
+            ?? UserDefaults.standard.string(forKey: "metalFXFrameInterpolation")
+            ?? "match_display"
 
         switch mode.lowercased() {
-        case "match_display":
-            setPropertyString("video-sync", "display-resample")
-            setPropertyString("interpolation", "yes")
-            setPropertyString("tscale", "sphinx")
-            setPropertyString("tscale-blur", "0.65")
-            setPropertyString("blend-subtitles", "yes")
-            setPropertyString("override-display-fps", "\(maxRefresh)")
-            NSLog("[MPV] MetalFX Frame Interpolation: Match Display (%d Hz sphinx)", maxRefresh)
-        case "2x":
+        case "match_display", "auto", "oversample", "2x":
             setPropertyString("video-sync", "display-resample")
             setPropertyString("interpolation", "yes")
             setPropertyString("tscale", "oversample")
-            setPropertyString("tscale-blur", "0.75")
             setPropertyString("blend-subtitles", "yes")
             setPropertyString("override-display-fps", "0")
-            NSLog("[MPV] MetalFX Frame Interpolation: 2x Oversample")
+            NSLog("[MPV] Smooth Motion: Active (oversample, zero-copy display-resample)")
+        case "mitchell":
+            setPropertyString("video-sync", "display-resample")
+            setPropertyString("interpolation", "yes")
+            setPropertyString("tscale", "mitchell")
+            setPropertyString("blend-subtitles", "yes")
+            setPropertyString("override-display-fps", "0")
+            NSLog("[MPV] Smooth Motion: Active (mitchell cinematic, zero-copy display-resample)")
+        case "linear":
+            setPropertyString("video-sync", "display-resample")
+            setPropertyString("interpolation", "yes")
+            setPropertyString("tscale", "linear")
+            setPropertyString("blend-subtitles", "yes")
+            setPropertyString("override-display-fps", "0")
+            NSLog("[MPV] Smooth Motion: Active (linear, zero-copy display-resample)")
         case "off":
             fallthrough
         default:
             setPropertyString("video-sync", "audio")
             setPropertyString("interpolation", "no")
             setPropertyString("override-display-fps", "0")
-            NSLog("[MPV] MetalFX Frame Interpolation: Off (Native FPS)")
+            NSLog("[MPV] Smooth Motion: Off (Native FPS audio sync)")
         }
+    }
+
+    /// Configure optical flow / neural motion frame generation (MEMC).
+    /// When Off (default): guarantees direct zero-copy VideoToolbox decoding (hwdec=videotoolbox).
+    /// When Enabled: switches dynamically to videotoolbox-copy to feed frames to the optical flow filter.
+    func applyMotionInterpolation() {
+        let preference = UserDefaults.standard.bool(forKey: "batterySaverMode")
+        if UniversalMetalRuntime.shouldEngageBatterySaver(userPreference: preference) {
+            setPropertyString("hwdec", "videotoolbox")
+            return
+        }
+
+        let mode = UserDefaults.standard.string(forKey: "motionInterpolation") ?? "off"
+        switch mode.lowercased() {
+        case "svp", "ipc":
+            setPropertyString("input-ipc-server", "/tmp/mpvsocket")
+            setPropertyString("hwdec", "videotoolbox-copy")
+            NSLog("[MPV] Motion Interpolation: SVP IPC socket enabled (/tmp/mpvsocket, hwdec=videotoolbox-copy)")
+        case "vapoursynth_60", "vpy":
+            if let scriptPath = findMotionInterpolationScript() {
+                setPropertyString("hwdec", "videotoolbox-copy")
+                setPropertyString("vf", "vapoursynth=\"\(scriptPath)\"")
+                NSLog("[MPV] Motion Interpolation: VapourSynth 60 FPS active (%@)", scriptPath)
+            } else {
+                setPropertyString("hwdec", "videotoolbox")
+                NSLog("[MPV] Motion Interpolation: VapourSynth script not found, fallback to zero-copy")
+            }
+        case "off":
+            fallthrough
+        default:
+            setPropertyString("hwdec", "videotoolbox")
+            NSLog("[MPV] Motion Interpolation: Off (hwdec=videotoolbox zero-copy)")
+        }
+    }
+
+    /// Locate the bundled or installed VapourSynth motion interpolation script.
+    private func findMotionInterpolationScript() -> String? {
+        if let path = Bundle.main.path(forResource: "motion_interpolation", ofType: "vpy", inDirectory: "filters"),
+           FileManager.default.fileExists(atPath: path) {
+            return path
+        }
+        let candidates = [
+            "/Applications/Glass Player.app/Contents/Resources/filters/motion_interpolation.vpy",
+            Bundle.main.bundlePath + "/Contents/Resources/filters/motion_interpolation.vpy",
+            "filters/motion_interpolation.vpy"
+        ]
+        for c in candidates {
+            if FileManager.default.fileExists(atPath: c) { return c }
+        }
+        return nil
+    }
+
+    /// Backward-compatible bridge for legacy call sites.
+    func applyMetalFXFrameInterpolation() {
+        applySmoothMotion()
+        applyMotionInterpolation()
     }
 
     /// Configure real-time AI artifact removal and temporal noise reduction.
@@ -1406,7 +1588,12 @@ class MPVController {
     /// Flush the current file's playback position to the watch-later dir.
     /// mpv only auto-saves this on shutdown; call explicitly before closing
     /// a window or swapping to a different file so resume stays accurate.
+    /// Ensures the watch_later directory exists on disk before writing so POSIX open never fails.
     func writeWatchLaterConfig() {
-        command(["write-watch-later-config"])
+        Self.ensureWatchLaterDirectoryExists()
+        let rc = command(["write-watch-later-config"])
+        if rc < 0 {
+            NSLog("[MPV] write-watch-later-config returned error: %d (%s)", rc, mpv_error_string(rc))
+        }
     }
 }

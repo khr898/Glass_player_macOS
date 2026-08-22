@@ -18,6 +18,8 @@
 
 // ── System ──
 #include <IOKit/graphics/IOGraphicsLib.h>
+#include <IOKit/ps/IOPowerSources.h>
+#include <IOKit/ps/IOPSKeys.h>
 #include <os/lock.h>
 #include <stdint.h>
 #include <stdlib.h>

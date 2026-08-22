@@ -1,14 +1,6 @@
 import Cocoa
 
-// ponytail: one app-data folder on macOS. Everything file-backed derives from this.
-private func appDataDir() -> URL {
-    let url = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
-        .appendingPathComponent("GlassPlayer", isDirectory: true)
-    if let url = url {
-        try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
-    }
-    return url ?? FileManager.default.temporaryDirectory.appendingPathComponent("GlassPlayer", isDirectory: true)
-}
+
 
 // ---------------------------------------------------------------------------
 // FlippedView – NSView with flipped coordinates so content starts at the top
@@ -388,7 +380,7 @@ class SettingsWindow: NSWindowController, NSTableViewDelegate, NSTableViewDataSo
             title: "Battery-saver video sync",
             key: "batterySaverMode",
             defaultValue: false,
-            help: "Switch to the lowest-power video-sync mode (audio sync, no interpolation). Slightly less smooth motion on battery — no quality reduction. Off by default; turn on to extend battery life on laptops."
+            help: "Switches to low-power audio-sync only when running on battery power. When connected to AC power, full high-quality smooth motion and display resampling are automatically preserved."
         ))
         views.append(makePopUpRow(
             title: "Window Resize Behavior",
@@ -666,30 +658,30 @@ class SettingsWindow: NSWindowController, NSTableViewDelegate, NSTableViewDataSo
         views.append(makePopUpRow(
             title: "Demuxer Cache Size",
             key: "cacheSizeMB",
-            options: ["64", "128", "256", "512", "1024", "2000"],
-            defaultValue: "2000",
-            displayOptions: ["64 MB", "128 MB", "256 MB", "512 MB", "1024 MB", "2000 MB"],
-            help: "Maximum in-memory RAM buffer used by mpv for media data (never stored on disk)."
+            options: ["64", "128", "150", "256", "512", "1024", "2000"],
+            defaultValue: "150",
+            displayOptions: ["64 MB", "128 MB", "150 MB (Recommended)", "256 MB", "512 MB", "1024 MB", "2000 MB"],
+            help: "Maximum in-memory RAM buffer used by mpv for media data. 150 MB provides an agile sliding window that works smoothly on low-memory devices."
         ))
         views.append(makePopUpRow(
             title: "Demuxer Back Buffer",
             key: "cacheBackMB",
-            options: ["64", "128", "256", "500", "1024"],
-            defaultValue: "500",
-            displayOptions: ["64 MB", "128 MB", "256 MB", "500 MB", "1024 MB"],
+            options: ["32", "50", "64", "128", "256", "500"],
+            defaultValue: "50",
+            displayOptions: ["32 MB", "50 MB (Recommended)", "64 MB", "128 MB", "256 MB", "500 MB"],
             help: "In-memory RAM buffer for previously played video, enabling instant backward seeking."
         ))
         views.append(makePopUpRow(
             title: "Read-ahead (seconds)",
             key: "readaheadSecs",
-            options: ["10", "30", "60", "120", "300"],
-            defaultValue: "60"
+            options: ["10", "20", "30", "60", "120", "300"],
+            defaultValue: "20"
         ))
         views.append(makePopUpRow(
             title: "Cache Duration (seconds)",
             key: "cacheSecs",
-            options: ["30", "60", "120", "300", "600"],
-            defaultValue: "120"
+            options: ["15", "30", "60", "120", "300", "600"],
+            defaultValue: "30"
         ))
         views.append(makePopUpRow(
             title: "Network Timeout (seconds)",
@@ -853,14 +845,34 @@ class SettingsWindow: NSWindowController, NSTableViewDelegate, NSTableViewDataSo
             help: "MetalFX hardware upscaling uses Apple Silicon neural/GPU acceleration to scale 480p/720p/1080p to 4K displays."
         ))
 
-        views.append(makeSectionHeader("Frame Interpolation"))
+        views.append(makeSectionHeader("Smooth Motion (Judder Reduction)"))
         views.append(makePopUpRow(
-            title: "Frame Interpolation Mode",
-            key: "metalFXFrameInterpolation",
-            options: ["off", "2x", "match_display"],
+            title: "Smooth Motion Mode",
+            key: "smoothMotion",
+            options: ["match_display", "oversample", "mitchell", "linear", "off"],
+            defaultValue: "match_display",
+            displayOptions: [
+                "Match Display Refresh (ProMotion 120Hz/60Hz)",
+                "Oversample (Sharp, Zero Judder)",
+                "Mitchell-Netravali (Cinematic)",
+                "Linear",
+                "Off (Native Video Cadence)"
+            ],
+            help: "Eliminates 3:2 pulldown judder and clock drift stutter by temporal resampling at display refresh rate. Runs 100% within the direct zero-copy GPU pipeline and preserves natural 24fps film cadence."
+        ))
+
+        views.append(makeSectionHeader("Motion Interpolation (Frame Generation / MEMC)"))
+        views.append(makePopUpRow(
+            title: "Frame Generation Mode",
+            key: "motionInterpolation",
+            options: ["off", "svp", "vapoursynth_60"],
             defaultValue: "off",
-            displayOptions: ["Off (Default)", "2× Frame Rate (e.g. 24 → 48 FPS)", "Match Display Refresh (e.g. 120Hz ProMotion)"],
-            help: "Synthesizes intermediate frames to double or match the display refresh rate for ultra-smooth video playback."
+            displayOptions: [
+                "Off (Default, Zero-Copy)",
+                "SVP 4 Mac / External Engine (IPC Bridge)",
+                "VapourSynth Optical Flow (60 FPS)"
+            ],
+            help: "Synthesizes genuine intermediate frames for 60/120 FPS high motion (Soap Opera Effect). Requires optical flow vector processing."
         ))
 
         views.append(makeSectionHeader("AI Denoise & Enhancement"))
@@ -874,7 +886,7 @@ class SettingsWindow: NSWindowController, NSTableViewDelegate, NSTableViewDataSo
         ))
 
         views.append(makeRestoreDefaultsButton(keys: [
-            "metalFXSuperResolution", "metalFXFrameInterpolation", "aiDenoise"
+            "metalFXSuperResolution", "smoothMotion", "motionInterpolation", "metalFXFrameInterpolation", "aiDenoise"
         ]))
 
         addViewsToContainer(container, views: views)
@@ -1042,30 +1054,33 @@ class SettingsWindow: NSWindowController, NSTableViewDelegate, NSTableViewDataSo
         for key in keys {
             UserDefaults.standard.removeObject(forKey: key)
         }
-        // Also clear mpv's watch-later state so prior positions cannot be restored.
-        let watchLaterDir = appDataDir().appendingPathComponent("watch_later", isDirectory: true)
-        if FileManager.default.fileExists(atPath: watchLaterDir.path) {
-            try? FileManager.default.removeItem(at: watchLaterDir)
-            try? FileManager.default.createDirectory(at: watchLaterDir, withIntermediateDirectories: true)
+        // Also clear mpv's watch-later state so prior positions cannot be restored,
+        // and guarantee that a fresh, empty watch_later directory is immediately recreated.
+        let watchLaterURL = MPVController.ensureWatchLaterDirectoryExists()
+        if let files = try? FileManager.default.contentsOfDirectory(atPath: watchLaterURL.path) {
+            for file in files {
+                try? FileManager.default.removeItem(at: watchLaterURL.appendingPathComponent(file))
+            }
         }
+        _ = MPVController.ensureWatchLaterDirectoryExists()
         showCleanupAlert("Watch history cleared.")
     }
 
     @objc private func clearMediaCaches() {
-        let appCache = appDataDir().appendingPathComponent("cache")
+        let appCache = MPVController.appDataDir().appendingPathComponent("cache")
         if FileManager.default.fileExists(atPath: appCache.path) {
             try? FileManager.default.removeItem(at: appCache)
-            try? FileManager.default.createDirectory(at: appCache, withIntermediateDirectories: true)
         }
+        try? FileManager.default.createDirectory(at: appCache, withIntermediateDirectories: true)
         showCleanupAlert("Media caches cleared.")
     }
 
     @objc private func clearRcloneCaches() {
-        let path = appDataDir().appendingPathComponent("cache/rclone").path
-        if FileManager.default.fileExists(atPath: path) {
-            try? FileManager.default.removeItem(atPath: path)
-            try? FileManager.default.createDirectory(atPath: path, withIntermediateDirectories: true)
+        let path = MPVController.appDataDir().appendingPathComponent("cache/rclone")
+        if FileManager.default.fileExists(atPath: path.path) {
+            try? FileManager.default.removeItem(at: path)
         }
+        try? FileManager.default.createDirectory(at: path, withIntermediateDirectories: true)
         showCleanupAlert("Remote browser caches cleared.")
     }
 
@@ -1297,9 +1312,10 @@ class SettingsWindow: NSWindowController, NSTableViewDelegate, NSTableViewDataSo
             // only frame-pacing power profile (audio-sync vs display-resample).
             for pw in appDelegate.playerWindows { pw.mpv.applyBatterySaverMode() }
             return
-        case "metalFXSuperResolution", "metalFXFrameInterpolation", "aiDenoise":
+        case "metalFXSuperResolution", "metalFXFrameInterpolation", "smoothMotion", "motionInterpolation", "aiDenoise":
             for pw in appDelegate.playerWindows {
-                pw.mpv.applyMetalFXFrameInterpolation()
+                pw.mpv.applySmoothMotion()
+                pw.mpv.applyMotionInterpolation()
                 pw.mpv.applyAIDenoise()
                 pw.videoView.videoLayer.update(force: true)
                 pw.updateFormatBadges()
@@ -1335,8 +1351,8 @@ class SettingsWindow: NSWindowController, NSTableViewDelegate, NSTableViewDataSo
             let lower = value.lowercased()
             let enabled = lower == "yes" || lower == "1" || lower == "true"
             let streamOpts = enabled
-                ? "fflags=+fastseek,reconnect=1,reconnect_streamed=1,reconnect_delay_max=5"
-                : "fflags=+fastseek"
+                ? MPVController.streamOptionsForURL(isURL: true)
+                : MPVController.streamOptionsForURL(isURL: false)
             guard let appDelegate = NSApp.delegate as? AppDelegate else { return }
             for pw in appDelegate.playerWindows {
                 pw.mpv.setPropertyString("stream-lavf-o", streamOpts)

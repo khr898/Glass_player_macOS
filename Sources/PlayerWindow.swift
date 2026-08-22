@@ -309,6 +309,14 @@ class PlayerWindow: NSWindowController, NSWindowDelegate, MPVControllerDelegate,
         fatalError("init(coder:) not implemented")
     }
 
+    // MARK: - Thumbnail Policy
+
+    /// Determines if a separate background headless mpv instance should spawn for timeline thumbnails.
+    /// Returns false for network/URL sources to prevent concurrent stream cannibalization and cloud 429 rate-limiting.
+    static func shouldSpawnBackgroundThumbnailMPV(isURL: Bool) -> Bool {
+        return !isURL
+    }
+
     // MARK: - File Loading
 
     func loadFile(_ path: String) {
@@ -316,6 +324,7 @@ class PlayerWindow: NSWindowController, NSWindowDelegate, MPVControllerDelegate,
         filePath = path
         currentMediaSource = path
         currentMediaIsURL = false
+        mpv.configureNetworkDemuxer(isURL: false)
         window?.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
         mpv.loadFile(path)
@@ -332,6 +341,7 @@ class PlayerWindow: NSWindowController, NSWindowDelegate, MPVControllerDelegate,
         filePath = nil
         currentMediaSource = cleaned
         currentMediaIsURL = true
+        mpv.configureNetworkDemuxer(isURL: true)
         thumbnailCache.removeAll()
         thumbnailAccessOrder.removeAll()
         window?.makeKeyAndOrderFront(nil)
@@ -1085,7 +1095,10 @@ class PlayerWindow: NSWindowController, NSWindowDelegate, MPVControllerDelegate,
         let menu = NSMenu()
 
         let currentSuperRes = UserDefaults.standard.string(forKey: "metalFXSuperResolution") ?? "auto"
-        let currentFI = UserDefaults.standard.string(forKey: "metalFXFrameInterpolation") ?? "off"
+        let currentSM = UserDefaults.standard.string(forKey: "smoothMotion")
+            ?? UserDefaults.standard.string(forKey: "metalFXFrameInterpolation")
+            ?? "match_display"
+        let currentMI = UserDefaults.standard.string(forKey: "motionInterpolation") ?? "off"
         let currentAI = UserDefaults.standard.string(forKey: "aiDenoise") ?? "off"
 
         // Header: Metal 4 & AI Processing
@@ -1114,27 +1127,49 @@ class PlayerWindow: NSWindowController, NSWindowDelegate, MPVControllerDelegate,
         srItem.submenu = srSubmenu
         menu.addItem(srItem)
 
-        // Submenu 2: Frame Interpolation
-        let fiItem = NSMenuItem(title: "Frame Interpolation", action: nil, keyEquivalent: "")
-        let fiSubmenu = NSMenu()
-        fiSubmenu.appearance = NSAppearance(named: .darkAqua)
+        // Submenu 2: Smooth Motion (Judder Reduction - Zero-Copy)
+        let smItem = NSMenuItem(title: "Smooth Motion (Zero-Copy)", action: nil, keyEquivalent: "")
+        let smSubmenu = NSMenu()
+        smSubmenu.appearance = NSAppearance(named: .darkAqua)
 
-        let fiOptions: [(String, String)] = [
-            ("off", "Off (Native Frame Rate)"),
-            ("2x", "2× Frame Rate (e.g. 24 → 48 FPS)"),
-            ("match_display", "Match Display Refresh (120Hz ProMotion)")
+        let smOptions: [(String, String)] = [
+            ("match_display", "Match Display Refresh (ProMotion 120Hz/60Hz)"),
+            ("oversample", "Oversample (Sharp, Zero Judder)"),
+            ("mitchell", "Mitchell-Netravali (Cinematic)"),
+            ("linear", "Linear"),
+            ("off", "Off (Native Video Cadence)")
         ]
-        for (key, title) in fiOptions {
-            let item = NSMenuItem(title: title, action: #selector(setFrameInterpolationAction(_:)), keyEquivalent: "")
+        for (key, title) in smOptions {
+            let item = NSMenuItem(title: title, action: #selector(setSmoothMotionAction(_:)), keyEquivalent: "")
             item.target = self
             item.representedObject = key
-            item.state = currentFI == key ? .on : .off
-            fiSubmenu.addItem(item)
+            item.state = currentSM == key ? .on : .off
+            smSubmenu.addItem(item)
         }
-        fiItem.submenu = fiSubmenu
-        menu.addItem(fiItem)
+        smItem.submenu = smSubmenu
+        menu.addItem(smItem)
 
-        // Submenu 3: AI Video Denoise
+        // Submenu 3: Motion Interpolation (Frame Generation / MEMC)
+        let miItem = NSMenuItem(title: "Frame Generation (MEMC)", action: nil, keyEquivalent: "")
+        let miSubmenu = NSMenu()
+        miSubmenu.appearance = NSAppearance(named: .darkAqua)
+
+        let miOptions: [(String, String)] = [
+            ("off", "Off (Default, Zero-Copy)"),
+            ("svp", "SVP 4 Mac (IPC Bridge)"),
+            ("vapoursynth_60", "VapourSynth Optical Flow (60 FPS)")
+        ]
+        for (key, title) in miOptions {
+            let item = NSMenuItem(title: title, action: #selector(setMotionInterpolationAction(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = key
+            item.state = currentMI == key ? .on : .off
+            miSubmenu.addItem(item)
+        }
+        miItem.submenu = miSubmenu
+        menu.addItem(miItem)
+
+        // Submenu 4: AI Video Denoise
         let aiItem = NSMenuItem(title: "AI Video Denoise", action: nil, keyEquivalent: "")
         let aiSubmenu = NSMenu()
         aiSubmenu.appearance = NSAppearance(named: .darkAqua)
@@ -1181,13 +1216,27 @@ class PlayerWindow: NSWindowController, NSWindowDelegate, MPVControllerDelegate,
         mpv.showText("MetalFX Super-Resolution: \(sender.title)")
     }
 
-    @objc private func setFrameInterpolationAction(_ sender: NSMenuItem) {
+    @objc private func setSmoothMotionAction(_ sender: NSMenuItem) {
         guard let mode = sender.representedObject as? String else { return }
+        UserDefaults.standard.set(mode, forKey: "smoothMotion")
         UserDefaults.standard.set(mode, forKey: "metalFXFrameInterpolation")
-        mpv.applyMetalFXFrameInterpolation()
+        mpv.applySmoothMotion()
         videoView.videoLayer.update(force: true)
         updateFormatBadges()
-        mpv.showText("Frame Interpolation: \(sender.title)")
+        mpv.showText("Smooth Motion: \(sender.title)")
+    }
+
+    @objc private func setMotionInterpolationAction(_ sender: NSMenuItem) {
+        guard let mode = sender.representedObject as? String else { return }
+        UserDefaults.standard.set(mode, forKey: "motionInterpolation")
+        mpv.applyMotionInterpolation()
+        videoView.videoLayer.update(force: true)
+        updateFormatBadges()
+        mpv.showText("Frame Generation: \(sender.title)")
+    }
+
+    @objc private func setFrameInterpolationAction(_ sender: NSMenuItem) {
+        setSmoothMotionAction(sender)
     }
 
     @objc private func setAIDenoiseAction(_ sender: NSMenuItem) {
@@ -1504,7 +1553,6 @@ class PlayerWindow: NSWindowController, NSWindowDelegate, MPVControllerDelegate,
         let sectionGap: CGFloat = 10
 
         let metalFXStatus = videoView.videoLayer.metalFXStatusString
-        let fiStatus = videoView.videoLayer.frameInterpolationStatusString
 
         // Build sections
         let sections: [(String, [(String, String)])] = [
@@ -1520,12 +1568,13 @@ class PlayerWindow: NSWindowController, NSWindowDelegate, MPVControllerDelegate,
                 ("FPS", info.fps > 0 ? String(format: "%.3f", info.fps) : "N/A"),
                 ("Bitrate", formatBitrate(info.videoBitrate)),
                 ("Pixel Format", info.pixelFormat),
-                ("HW Decode", info.hwdec.isEmpty ? "none" : info.hwdec),
+                ("HW Decode", info.hwdec.contains("videotoolbox-copy") ? "videotoolbox-copy (Frame Gen)" : (info.hwdec.contains("videotoolbox") ? "videotoolbox (Zero-Copy UMA)" : (info.hwdec.isEmpty ? "none" : info.hwdec))),
                 ("ProRes RAW", currentBadges?.isProResRAW == true ? "Active (Hardware Decoded)" : "No"),
             ]),
             ("METAL 4 & AI", [
                 ("Super-Resolution", metalFXStatus),
-                ("Frame Sync", fiStatus),
+                ("Smooth Motion", videoView.videoLayer.smoothMotionStatusString),
+                ("Frame Generation", videoView.videoLayer.motionInterpolationStatusString),
             ]),
             ("AUDIO", [
                 ("Codec", info.audioCodec),
@@ -1720,25 +1769,38 @@ class PlayerWindow: NSWindowController, NSWindowDelegate, MPVControllerDelegate,
                 bg: NSColor(red: 0.15, green: 0.55, blue: 0.95, alpha: 0.9)))
         }
 
-        // ── Frame Interpolation badge ──
-        let fiSetting = UserDefaults.standard.string(forKey: "metalFXFrameInterpolation") ?? "off"
-        let isLowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
+        // ── Smooth Motion & Frame Generation badges ──
+        let smSetting = UserDefaults.standard.string(forKey: "smoothMotion")
+            ?? UserDefaults.standard.string(forKey: "metalFXFrameInterpolation")
+            ?? "match_display"
+        let miSetting = UserDefaults.standard.string(forKey: "motionInterpolation") ?? "off"
+        let batteryPreference = UserDefaults.standard.bool(forKey: "batterySaverMode")
+        let isBatterySaverEngaged = UniversalMetalRuntime.shouldEngageBatterySaver(userPreference: batteryPreference)
         let srcFPS = info.fps > 0 ? info.fps : 24.0
-        let isFIActive = UniversalMetalRuntime.shouldApplyFrameInterpolation(
-            mode: fiSetting,
+
+        let isMIActive = UniversalMetalRuntime.shouldApplyMotionInterpolation(
+            mode: miSetting,
             sourceFPS: srcFPS,
-            isLowPowerMode: isLowPower,
-            isDeviceSupported: isSpatialSupported
+            isBatterySaverEngaged: isBatterySaverEngaged
         )
 
-        if isFIActive {
+        let isSMActive = UniversalMetalRuntime.shouldApplySmoothMotion(
+            mode: smSetting,
+            sourceFPS: srcFPS,
+            isBatterySaverEngaged: isBatterySaverEngaged
+        )
+
+        if isMIActive {
             let effFPS = UniversalMetalRuntime.effectiveInterpolatedFPS(
                 sourceFPS: srcFPS,
-                mode: fiSetting,
+                mode: miSetting,
                 displayRefreshRate: 120.0
             )
-            badgeStack.addArrangedSubview(makeFormatBadge(String(format: "%.0f FPS", effFPS),
+            badgeStack.addArrangedSubview(makeFormatBadge(String(format: "%.0f FPS MEMC", effFPS),
                 bg: NSColor(red: 0.2, green: 0.75, blue: 0.45, alpha: 0.9)))
+        } else if isSMActive && smSetting != "off" {
+            badgeStack.addArrangedSubview(makeFormatBadge("Smooth Motion",
+                bg: NSColor(red: 0.2, green: 0.70, blue: 0.55, alpha: 0.9)))
         }
 
         // ── Resolution badge ──
@@ -2713,8 +2775,9 @@ class PlayerWindow: NSWindowController, NSWindowDelegate, MPVControllerDelegate,
             thumbToDestroy?.shutdown()
         }
 
-        videoView.uninit()
+        // Ensure watch-later position is saved while playback state and mpv core are fully active
         mpv.writeWatchLaterConfig()
+        videoView.uninit()
         mpv.stop()
         mpv.shutdown()
 
@@ -3020,11 +3083,15 @@ class PlayerWindow: NSWindowController, NSWindowDelegate, MPVControllerDelegate,
         isGeneratingThumbnail = false
         pendingThumbnailTime = -1
 
-        // ponytail: the thumbnail mpv is now created lazily on the first timeline
-        // hover (ensureThumbnailMPV), not here on every file load. A second mpv
-        // handle (demuxer + decoder pool + file/HTTP handle) used to sit idle for
-        // the whole session even if the user never opened the timeline preview.
-        // If one already exists (re-load mid-session), point it at the new source.
+        // Only create ThumbnailMPV for local files, NEVER for remote URLs (prevents competing streams & cloud 429 rate limits)
+        guard Self.shouldSpawnBackgroundThumbnailMPV(isURL: currentMediaIsURL) else {
+            let thumbToDestroy = thumbnailMPV
+            thumbnailMPV = nil
+            thumbToDestroy?.stop()
+            UniversalSiliconQoS.maintenance.async { thumbToDestroy?.shutdown() }
+            return
+        }
+
         if let thumb = thumbnailMPV, let source = currentMediaSource {
             thumb.loadSource(source, isURL: currentMediaIsURL)
         }
@@ -3032,6 +3099,7 @@ class PlayerWindow: NSWindowController, NSWindowDelegate, MPVControllerDelegate,
 
     /// Lazily create + load the thumbnail mpv on first use (timeline hover).
     private func ensureThumbnailMPV() {
+        guard Self.shouldSpawnBackgroundThumbnailMPV(isURL: currentMediaIsURL) else { return }
         guard thumbnailMPV == nil, let source = currentMediaSource else { return }
         thumbnailMPV = ThumbnailMPV()
         thumbnailMPV?.loadSource(source, isURL: currentMediaIsURL)
@@ -3042,7 +3110,10 @@ class PlayerWindow: NSWindowController, NSWindowDelegate, MPVControllerDelegate,
         guard previewContainer == nil else { return }
 
         let container = createLiquidGlassView()
-        container.frame = NSRect(x: 0, y: 0, width: 180, height: 120)
+        let isURL = currentMediaIsURL
+        let previewW: CGFloat = isURL ? 120 : 180
+        let previewH: CGFloat = isURL ? 36 : 120
+        container.frame = NSRect(x: 0, y: 0, width: previewW, height: previewH)
         container.wantsLayer = true
         container.layer?.cornerRadius = 8
         container.layer?.masksToBounds = true
@@ -3051,15 +3122,19 @@ class PlayerWindow: NSWindowController, NSWindowDelegate, MPVControllerDelegate,
         container.alphaValue = 0
         container.translatesAutoresizingMaskIntoConstraints = true
 
-        // Thumbnail image
-        let imgView = NSImageView(frame: NSRect(x: 4, y: 22, width: 172, height: 94))
-        imgView.imageScaling = .scaleProportionallyUpOrDown
-        imgView.wantsLayer = true
-        imgView.layer?.cornerRadius = 4
-        imgView.layer?.masksToBounds = true
-        imgView.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.3).cgColor
-        container.addSubview(imgView)
-        previewImageView = imgView
+        if !isURL {
+            // Thumbnail image for local files
+            let imgView = NSImageView(frame: NSRect(x: 4, y: 22, width: 172, height: 94))
+            imgView.imageScaling = .scaleProportionallyUpOrDown
+            imgView.wantsLayer = true
+            imgView.layer?.cornerRadius = 4
+            imgView.layer?.masksToBounds = true
+            imgView.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.3).cgColor
+            container.addSubview(imgView)
+            previewImageView = imgView
+        } else {
+            previewImageView = nil
+        }
 
         // Time label
         let tLabel = NSTextField(labelWithString: "0:00.000")
@@ -3069,7 +3144,7 @@ class PlayerWindow: NSWindowController, NSWindowDelegate, MPVControllerDelegate,
         tLabel.isBezeled = false
         tLabel.isEditable = false
         tLabel.alignment = .center
-        tLabel.frame = NSRect(x: 0, y: 2, width: 180, height: 18)
+        tLabel.frame = isURL ? NSRect(x: 0, y: 8, width: previewW, height: 20) : NSRect(x: 0, y: 2, width: previewW, height: 18)
         container.addSubview(tLabel)
         previewTimeLabel = tLabel
 
@@ -3095,8 +3170,6 @@ class PlayerWindow: NSWindowController, NSWindowDelegate, MPVControllerDelegate,
             // Use the slider's own click mapping so the preview frame equals the
             // frame a click at this X would seek to (frame-accurate sync). Fall
             // back to raw mapping only if the slider declines the point.
-            // ponytail: scalar clamp — vDSP_vclipD for one Double is slower than
-            // a branchful min/max and runs on every mouseMoved over the timeline.
             let position = timelineSlider.fraction(forContentViewPoint: location, in: contentView)
                 ?? min(max(Double((location.x - sliderFrame.origin.x) / sliderFrame.width), 0), 1)
             let time = position * duration
@@ -3121,8 +3194,9 @@ class PlayerWindow: NSWindowController, NSWindowDelegate, MPVControllerDelegate,
         // Position the preview centered on the cursor X
         let sliderFrame = timelineSlider.convert(timelineSlider.bounds, to: contentView)
         let knobX = sliderFrame.origin.x + CGFloat(position) * sliderFrame.width
-        let previewW: CGFloat = 180
-        let previewH: CGFloat = 120
+        let isURL = currentMediaIsURL
+        let previewW: CGFloat = isURL ? 120 : 180
+        let previewH: CGFloat = isURL ? 36 : 120
         let padding: CGFloat = 8
 
         // Clamp X so it doesn't go off-screen
@@ -3133,7 +3207,7 @@ class PlayerWindow: NSWindowController, NSWindowDelegate, MPVControllerDelegate,
 
         container.frame = NSRect(x: x, y: y, width: previewW, height: previewH)
 
-            // Update time label (always ms-accurate)
+        // Update time label (always ms-accurate)
         previewTimeLabel?.stringValue = formatTimePrecise(time)
 
         // Fade in
@@ -3143,6 +3217,9 @@ class PlayerWindow: NSWindowController, NSWindowDelegate, MPVControllerDelegate,
                 container.animator().alphaValue = 1.0
             }
         }
+
+        // For URL sources, do not run background ThumbnailMPV (prevents stream collisions)
+        guard Self.shouldSpawnBackgroundThumbnailMPV(isURL: currentMediaIsURL) else { return }
 
         // Generate thumbnail (millisecond-precision cache to avoid stale frame on click)
         let msKey = Int(time * 1000)   // cache key per millisecond
@@ -3291,6 +3368,8 @@ class PlayerWindow: NSWindowController, NSWindowDelegate, MPVControllerDelegate,
         stopIdleWatchdog()
         idleWatchdog = Timer.scheduledTimer(withTimeInterval: 5.0, repeats: true) { [weak self] _ in
             guard let self = self, !self.isPaused else { return }
+            // Never interrupt an in-flight seek command with a 0-seek nudge
+            guard !self.isSeekInProgress && !self.isSeeking && !self.seekCommandPending else { return }
             let elapsed = CACurrentMediaTime() - self.lastTimePosReceived
             // Only trigger for genuine stalls (>8s) and only for network sources
             guard elapsed > 8.0 else { return }
@@ -3302,7 +3381,7 @@ class PlayerWindow: NSWindowController, NSWindowDelegate, MPVControllerDelegate,
             if self.consecutiveStalls > 3 {
                 // ponytail: genuine dead stream — stop nudging, surface an error.
                 NSLog("[PlayerWindow] Stall watchdog: %d consecutive stalls, giving up", self.consecutiveStalls)
-                self.mpv.showText("Stream stalled — playback may have ended or the network is unreachable.", duration: 4000)
+                self.mpv.showText("Stream stalled — network is unreachable or stream ended.", duration: 4000)
                 self.stopIdleWatchdog()
                 return
             }

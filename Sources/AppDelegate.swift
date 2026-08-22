@@ -78,10 +78,10 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             "subAssOverride": false,
             // Network / cache
             "cacheEnabled": true,
-            "cacheSizeMB": "2000 MB",
-            "cacheBackMB": "500 MB",
-            "readaheadSecs": "60",
-            "cacheSecs": "120",
+            "cacheSizeMB": "150 MB",
+            "cacheBackMB": "50 MB",
+            "readaheadSecs": "20",
+            "cacheSecs": "30",
             "networkTimeout": "60",
             "forceSeekable": true,
             "reconnect": true,
@@ -111,18 +111,24 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             "autoApplyShaders": false,
             // Metal 4 & AI Processing
             "metalFXSuperResolution": "auto",
-            "metalFXFrameInterpolation": "off",
+            "smoothMotion": "match_display",
+            "motionInterpolation": "off",
+            "metalFXFrameInterpolation": "match_display",
             "aiDenoise": "off",
         ])
 
         // Log hardware profile for diagnostics (Phase 1: Universal Silicon)
         UniversalMetalRuntime.logHardwareProfile()
 
+        // Ensure app-data and watch_later directories are created and self-healed on startup
+        _ = MPVController.ensureWatchLaterDirectoryExists()
+
         #if DEBUG
         AppDelegate.selfCheckHDRGate()
         AppDelegate.selfCheckUpscaleGate()
         AppDelegate.selfCheckOpenWindowGate()
         AppDelegate.selfCheckMetal4Gates()
+        AppDelegate.selfCheckNetworkStreamGates()
         ViewLayer.selfCheckEDRGate()
         #endif
 
@@ -247,7 +253,27 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         assert(UniversalMetalRuntime.shouldApplyMetalFXSuperResolution(
             mode: "auto", sourceWidth: 1920, sourceHeight: 1080, targetWidth: 3840, targetHeight: 2160, isDeviceSupported: false) == false)
 
-        // Frame Interpolation Gate
+        // Smooth Motion Gate (Zero-Copy Judder Removal)
+        assert(UniversalMetalRuntime.shouldApplySmoothMotion(
+            mode: "match_display", sourceFPS: 24.0, isBatterySaverEngaged: false) == true)
+        assert(UniversalMetalRuntime.shouldApplySmoothMotion(
+            mode: "oversample", sourceFPS: 24.0, isBatterySaverEngaged: false) == true)
+        assert(UniversalMetalRuntime.shouldApplySmoothMotion(
+            mode: "off", sourceFPS: 24.0, isBatterySaverEngaged: false) == false)
+        assert(UniversalMetalRuntime.shouldApplySmoothMotion(
+            mode: "match_display", sourceFPS: 24.0, isBatterySaverEngaged: true) == false)
+
+        // Motion Interpolation Gate (Frame Generation / MEMC)
+        assert(UniversalMetalRuntime.shouldApplyMotionInterpolation(
+            mode: "svp", sourceFPS: 24.0, isBatterySaverEngaged: false) == true)
+        assert(UniversalMetalRuntime.shouldApplyMotionInterpolation(
+            mode: "vapoursynth_60", sourceFPS: 24.0, isBatterySaverEngaged: false) == true)
+        assert(UniversalMetalRuntime.shouldApplyMotionInterpolation(
+            mode: "off", sourceFPS: 24.0, isBatterySaverEngaged: false) == false)
+        assert(UniversalMetalRuntime.shouldApplyMotionInterpolation(
+            mode: "svp", sourceFPS: 24.0, isBatterySaverEngaged: true) == false)
+
+        // Frame Interpolation Gate (Legacy compatibility)
         assert(UniversalMetalRuntime.shouldApplyFrameInterpolation(
             mode: "2x", sourceFPS: 24.0, isLowPowerMode: false, isDeviceSupported: true) == true)
         assert(UniversalMetalRuntime.shouldApplyFrameInterpolation(
@@ -264,6 +290,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             sourceFPS: 24.0, mode: "2x", displayRefreshRate: 120.0) == 48.0)
         assert(UniversalMetalRuntime.effectiveInterpolatedFPS(
             sourceFPS: 24.0, mode: "match_display", displayRefreshRate: 120.0) == 120.0)
+        assert(UniversalMetalRuntime.effectiveInterpolatedFPS(
+            sourceFPS: 24.0, mode: "vapoursynth_60", displayRefreshRate: 120.0) == 60.0)
 
         // AI Denoise Gate
         assert(UniversalMetalRuntime.shouldApplyAIDenoise(
@@ -276,6 +304,26 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         // ProRes RAW Gate
         assert(MPVController.detectProResRAW(codec: "prores_raw", pixelFormat: "yuv422p10le") == true)
         assert(MPVController.detectProResRAW(codec: "h264", pixelFormat: "yuv420p") == false)
+    }
+
+    /// Verifies remote network stream options, sliding-window cache bounds, and thumbnail generator isolation.
+    /// Runs in DEBUG.
+    private static func selfCheckNetworkStreamGates() {
+        let streamOptsURL = MPVController.streamOptionsForURL(isURL: true)
+        assert(!streamOptsURL.contains("reconnect_streamed=1"), "stream-lavf-o MUST NOT contain reconnect_streamed=1")
+        assert(streamOptsURL.contains("reconnect=1"), "stream-lavf-o must contain reconnect=1")
+        assert(streamOptsURL.contains("reconnect_at_eof=1"), "stream-lavf-o must contain reconnect_at_eof=1")
+        assert(streamOptsURL.contains("fflags=+fastseek"), "stream-lavf-o must contain fflags=+fastseek")
+
+        let cache = MPVController.slidingWindowCacheSettings()
+        assert(cache.seekableCache == "yes", "demuxer-seekable-cache must be 'yes'")
+        assert(cache.maxBytes == "150MiB", "demuxer-max-bytes for URLs must be 150MiB")
+        assert(cache.maxBackBytes == "50MiB", "demuxer-max-back-bytes for URLs must be 50MiB")
+        assert(cache.readaheadSecs == "20", "demuxer-readahead-secs for URLs must be 20")
+        assert(cache.cacheSecs == "30", "cache-secs for URLs must be 30")
+
+        assert(PlayerWindow.shouldSpawnBackgroundThumbnailMPV(isURL: true) == false, "ThumbnailMPV must not spawn on remote URLs")
+        assert(PlayerWindow.shouldSpawnBackgroundThumbnailMPV(isURL: false) == true, "ThumbnailMPV should spawn on local files")
     }
     #endif
 

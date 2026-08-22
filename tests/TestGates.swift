@@ -98,17 +98,20 @@ struct TestRunner {
             let result = MPVController.detectProResRAW(codec: c.codec, pixelFormat: c.pixFmt)
             assert(result == c.expected, "ProRes RAW Case \(i) failed: codec=\(c.codec) pix=\(c.pixFmt) -> got \(result), expected \(c.expected)")
         }
-        // Test 5: Resume Playback (Watch Later) Gate
+        // Test 5: Resume Playback (Watch Later) Self-Healing Gate
         print("[TEST 5] Resume Playback & Watch-Later Gate...")
-        let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
-            .appendingPathComponent("GlassPlayer", isDirectory: true)
-        let watchLaterURL = appSupport?.appendingPathComponent("watch_later", isDirectory: true)
-        if let watchLaterURL = watchLaterURL {
-            try? FileManager.default.createDirectory(at: watchLaterURL, withIntermediateDirectories: true)
-            var isDir: ObjCBool = false
-            let exists = FileManager.default.fileExists(atPath: watchLaterURL.path, isDirectory: &isDir)
-            assert(exists && isDir.boolValue, "watch_later directory must exist on disk for mpv resume")
-        }
+        let watchLaterURL = MPVController.ensureWatchLaterDirectoryExists()
+        var isDir: ObjCBool = false
+        let exists = FileManager.default.fileExists(atPath: watchLaterURL.path, isDirectory: &isDir)
+        assert(exists && isDir.boolValue, "watch_later directory must exist on disk for mpv resume")
+
+        // Test self-healing: if directory is deleted, ensureWatchLaterDirectoryExists recreates it
+        let testSubDir = watchLaterURL.appendingPathComponent("test_recovery_probe", isDirectory: true)
+        try? FileManager.default.createDirectory(at: testSubDir, withIntermediateDirectories: true)
+        try? FileManager.default.removeItem(at: testSubDir)
+        _ = MPVController.ensureWatchLaterDirectoryExists()
+        let recheck = FileManager.default.fileExists(atPath: watchLaterURL.path, isDirectory: &isDir)
+        assert(recheck && isDir.boolValue, "watch_later directory must self-heal if missing")
         print("  ✓ Resume Playback & Watch-Later Gate Passed")
 
         // Test 6: Remote URL Normalization & Spaces Gate
@@ -151,6 +154,34 @@ struct TestRunner {
             assert(tripleNormalized == c.expected, "URL Triple Idempotency failed for Case \(i): tripleNormalized='\(tripleNormalized)', expected '\(c.expected)'")
         }
         print("  ✓ Remote URL Normalization & Spaces Gate Passed")
+
+        // Test 7: Remote Stream Options & lavf Flag Verification Gate
+        print("[TEST 7] Remote Stream Options & lavf Flag Verification Gate...")
+        let streamOptsURL = MPVController.streamOptionsForURL(isURL: true)
+        assert(!streamOptsURL.contains("reconnect_streamed=1"), "stream-lavf-o for URLs MUST NOT contain reconnect_streamed=1 (breaks HTTP 206 Range seeks)")
+        assert(streamOptsURL.contains("reconnect=1"), "stream-lavf-o for URLs must contain reconnect=1")
+        assert(streamOptsURL.contains("reconnect_at_eof=1"), "stream-lavf-o for URLs must contain reconnect_at_eof=1")
+        assert(streamOptsURL.contains("fflags=+fastseek"), "stream-lavf-o for URLs must contain fflags=+fastseek")
+        
+        let streamOptsLocal = MPVController.streamOptionsForURL(isURL: false)
+        assert(!streamOptsLocal.contains("reconnect="), "stream-lavf-o for local files should not enable network reconnect flags")
+        print("  ✓ Remote Stream Options & lavf Flag Verification Passed")
+
+        // Test 8: Sliding-Window Demuxer Cache Policy Gate
+        print("[TEST 8] Sliding-Window Demuxer Cache Policy Gate...")
+        let cacheConfig = MPVController.slidingWindowCacheSettings()
+        assert(cacheConfig.seekableCache == "yes", "demuxer-seekable-cache must be 'yes' for instant local seeks")
+        assert(cacheConfig.maxBytes == "150MiB", "demuxer-max-bytes for URLs must be 150MiB (agile sliding window for low RAM devices)")
+        assert(cacheConfig.maxBackBytes == "50MiB", "demuxer-max-back-bytes for URLs must be 50MiB")
+        assert(cacheConfig.readaheadSecs == "20", "demuxer-readahead-secs for URLs must be 20s to prevent link saturation")
+        assert(cacheConfig.cacheSecs == "30", "cache-secs for URLs must be 30s")
+        print("  ✓ Sliding-Window Demuxer Cache Policy Gate Passed")
+
+        // Test 9: Remote Thumbnail Generator Policy Gate
+        print("[TEST 9] Remote Thumbnail Generator Policy Gate...")
+        assert(PlayerWindow.shouldSpawnBackgroundThumbnailMPV(isURL: true) == false, "ThumbnailMPV MUST NOT spawn on remote URLs (prevents cloud rate-limits and stream cannibalization)")
+        assert(PlayerWindow.shouldSpawnBackgroundThumbnailMPV(isURL: false) == true, "ThumbnailMPV SHOULD spawn on local files for instant hovering")
+        print("  ✓ Remote Thumbnail Generator Policy Gate Passed")
 
         print("=== ALL TDD UNIT TESTS PASSED ===")
     }

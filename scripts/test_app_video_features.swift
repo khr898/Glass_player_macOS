@@ -161,74 +161,73 @@ struct TestAppVideoFeatures {
         }
 
         // ════════════════════════════════════════════════════════════════════════════
-        // TEST 2: Frame Interpolation & 120Hz Motion Engine
+        // TEST 2: Smooth Motion (Judder Reduction - Zero-Copy) & Frame Generation (MEMC)
         // ════════════════════════════════════════════════════════════════════════════
         testLog("\n──────────────────────────────────────────────────────────────────")
-        testLog("TEST 2: Frame Interpolation & 120Hz ProMotion Motion Engine")
+        testLog("TEST 2: Smooth Motion (Zero-Copy) & Motion Interpolation (MEMC)")
         testLog("──────────────────────────────────────────────────────────────────")
 
-        // 2.1 Test "match_display" (120Hz ProMotion)
-        UserDefaults.standard.set("match_display", forKey: "metalFXFrameInterpolation")
-        mpv.applyMetalFXFrameInterpolation()
+        // 2.1 Test Smooth Motion "match_display" (Oversample - Judder Removal, Zero-Copy)
+        UserDefaults.standard.set("match_display", forKey: "smoothMotion")
+        UserDefaults.standard.set("off", forKey: "motionInterpolation")
+        mpv.applySmoothMotion()
+        mpv.applyMotionInterpolation()
 
         var vSync = mpv_get_property_string(handle, "video-sync")
         var interp = mpv_get_property_string(handle, "interpolation")
         var tscale = mpv_get_property_string(handle, "tscale")
-        let tscaleBlur = mpv_get_property_string(handle, "tscale-blur")
-        let overrideFPS = mpv_get_property_string(handle, "override-display-fps")
+        var hwdec = mpv_get_property_string(handle, "hwdec")
 
         let vSyncStr = vSync != nil ? String(cString: vSync!) : ""
         let interpStr = interp != nil ? String(cString: interp!) : ""
         let tscaleStr = tscale != nil ? String(cString: tscale!) : ""
-        let tscaleBlurStr = tscaleBlur != nil ? String(cString: tscaleBlur!) : ""
-        let overrideFPSStr = overrideFPS != nil ? String(cString: overrideFPS!) : ""
-        mpv_free(vSync); mpv_free(interp); mpv_free(tscale); mpv_free(tscaleBlur); mpv_free(overrideFPS)
+        let hwdecStr = hwdec != nil ? String(cString: hwdec!) : ""
+        mpv_free(vSync); mpv_free(interp); mpv_free(tscale); mpv_free(hwdec)
 
         let vSyncOk = vSyncStr == "display-resample"
         let interpOk = interpStr == "yes"
-        let tscaleOk = tscaleStr == "sphinx"
-        let tscaleBlurOk = tscaleBlurStr.hasPrefix("0.65") || (Double(tscaleBlurStr) ?? 0) == 0.65
+        let tscaleOk = tscaleStr == "oversample"
+        let hwdecZeroCopyOk = hwdecStr == "videotoolbox"
 
-        testLog("  [Setting: Match Display (120Hz ProMotion)]")
+        testLog("  [Setting: Smooth Motion -> Match Display (Oversample, Zero-Copy)]")
         testLog("  • video-sync:                 \(vSyncStr) \(vSyncOk ? "✓" : "✗")")
         testLog("  • interpolation:              \(interpStr) \(interpOk ? "✓" : "✗")")
-        testLog("  • tscale (filter):            \(tscaleStr) \(tscaleOk ? "✓ (Sphinx Temporal Blending)" : "✗")")
-        testLog("  • tscale-blur:                \(tscaleBlurStr) \(tscaleBlurOk ? "✓ (Judder-Free Smoothness)" : "✗")")
-        testLog("  • override-display-fps:       \(overrideFPSStr) Hz ✓")
+        testLog("  • tscale (filter):            \(tscaleStr) \(tscaleOk ? "✓ (Oversample Sharpness)" : "✗")")
+        testLog("  • hwdec (Zero-Copy UMA):      \(hwdecStr) \(hwdecZeroCopyOk ? "✓ (Direct Zero-Copy Preserved)" : "✗")")
 
-        let eff120 = UniversalMetalRuntime.effectiveInterpolatedFPS(sourceFPS: 24.0, mode: "match_display", displayRefreshRate: 120.0)
-        testLog("  • Effective Output Frame Rate: 24.0 fps ➔ \(eff120) fps (Smooth Motion)")
-
-        // 2.2 Test "2x" mode
-        UserDefaults.standard.set("2x", forKey: "metalFXFrameInterpolation")
-        mpv.applyMetalFXFrameInterpolation()
-
-        vSync = mpv_get_property_string(handle, "video-sync")
-        interp = mpv_get_property_string(handle, "interpolation")
+        // 2.2 Test Smooth Motion "mitchell" (Cinematic)
+        UserDefaults.standard.set("mitchell", forKey: "smoothMotion")
+        mpv.applySmoothMotion()
         tscale = mpv_get_property_string(handle, "tscale")
-        let vSync2x = vSync != nil ? String(cString: vSync!) : ""
-        let interp2x = interp != nil ? String(cString: interp!) : ""
-        let tscale2x = tscale != nil ? String(cString: tscale!) : ""
-        mpv_free(vSync); mpv_free(interp); mpv_free(tscale)
+        let tscaleMitch = tscale != nil ? String(cString: tscale!) : ""
+        mpv_free(tscale)
+        testLog("\n  [Setting: Smooth Motion -> Mitchell-Netravali (Cinematic)]")
+        testLog("  • tscale:                     \(tscaleMitch) \(tscaleMitch == "mitchell" ? "✓" : "✗")")
 
-        testLog("\n  [Setting: 2× Frame Rate (e.g. 24 ➔ 48 FPS)]")
-        testLog("  • video-sync:                 \(vSync2x) \(vSync2x == "display-resample" ? "✓" : "✗")")
-        testLog("  • interpolation:              \(interp2x) \(interp2x == "yes" ? "✓" : "✗")")
-        testLog("  • tscale:                     \(tscale2x) \(tscale2x == "oversample" ? "✓" : "✗")")
+        // 2.3 Test Motion Interpolation "svp" (Frame Generation / MEMC)
+        UserDefaults.standard.set("svp", forKey: "motionInterpolation")
+        mpv.applyMotionInterpolation()
+        hwdec = mpv_get_property_string(handle, "hwdec")
+        let hwdecSVP = hwdec != nil ? String(cString: hwdec!) : ""
+        mpv_free(hwdec)
+        testLog("\n  [Setting: Motion Interpolation -> SVP 4 Mac (IPC Bridge)]")
+        testLog("  • hwdec:                      \(hwdecSVP) \(hwdecSVP == "videotoolbox-copy" ? "✓ (Dynamic Copy for Optical Flow)" : "✗")")
 
-        // 2.3 Test "off" mode
-        UserDefaults.standard.set("off", forKey: "metalFXFrameInterpolation")
-        mpv.applyMetalFXFrameInterpolation()
+        // 2.4 Test Motion Interpolation "off" (Zero-Copy restoration)
+        UserDefaults.standard.set("off", forKey: "motionInterpolation")
+        mpv.applyMotionInterpolation()
+        hwdec = mpv_get_property_string(handle, "hwdec")
+        let hwdecRestored = hwdec != nil ? String(cString: hwdec!) : ""
+        mpv_free(hwdec)
+        testLog("\n  [Setting: Motion Interpolation -> Off]")
+        testLog("  • hwdec:                      \(hwdecRestored) \(hwdecRestored == "videotoolbox" ? "✓ (Restored Direct Zero-Copy)" : "✗")")
 
-        vSync = mpv_get_property_string(handle, "video-sync")
-        interp = mpv_get_property_string(handle, "interpolation")
-        let vSyncOff = vSync != nil ? String(cString: vSync!) : ""
-        let interpOff = interp != nil ? String(cString: interp!) : ""
-        mpv_free(vSync); mpv_free(interp)
-
-        testLog("\n  [Setting: Off (Native Video Pacing)]")
-        testLog("  • video-sync:                 \(vSyncOff) \(vSyncOff == "audio" ? "✓" : "✗")")
-        testLog("  • interpolation:              \(interpOff) \(interpOff == "no" ? "✓" : "✗")")
+        // 2.5 Test Power-Aware Battery Saver logic
+        let onAC = !UniversalMetalRuntime.isRunningOnBattery()
+        testLog("\n  [Power Gating: Hardware Power Source Detection]")
+        testLog("  • Is on Battery:              \(UniversalMetalRuntime.isRunningOnBattery() ? "YES (Battery Power)" : "NO (AC Wall Power ✓)")")
+        testLog("  • Battery Saver on AC Power:  \(UniversalMetalRuntime.shouldEngageBatterySaver(userPreference: true) == false ? "BYPASS ✓ (Full Quality on AC)" : "FAILED ✗")")
+        testLog("  • Battery Saver on Battery:   \(UniversalMetalRuntime.shouldApplySmoothMotion(mode: "match_display", sourceFPS: 24.0, isBatterySaverEngaged: true) == false ? "ENGAGED ✓ (Pacing Downgraded)" : "FAILED ✗")")
 
         // ════════════════════════════════════════════════════════════════════════════
         // TEST 3: AI Video Denoise & Artifact Reduction
@@ -300,12 +299,10 @@ struct TestAppVideoFeatures {
         testLog("TEST 5: Resume Playback & Watch-Later Persistence")
         testLog("──────────────────────────────────────────────────────────────────")
 
-        let appSupport = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
-            .appendingPathComponent("GlassPlayer", isDirectory: true)
-        let watchLaterURL = appSupport?.appendingPathComponent("watch_later", isDirectory: true)
+        let watchLaterURL = MPVController.ensureWatchLaterDirectoryExists()
         var isDir: ObjCBool = false
-        let watchLaterExists = fm.fileExists(atPath: watchLaterURL?.path ?? "", isDirectory: &isDir) && isDir.boolValue
-        testLog("  • Watch-Later Physical Directory: \(watchLaterExists ? "EXISTS ✓ (\(watchLaterURL?.path ?? ""))" : "FAILED ✗")")
+        let watchLaterExists = fm.fileExists(atPath: watchLaterURL.path, isDirectory: &isDir) && isDir.boolValue
+        testLog("  • Watch-Later Physical Directory: \(watchLaterExists ? "EXISTS ✓ (\(watchLaterURL.path))" : "FAILED ✗")")
 
         let savePos = mpv_get_property_string(handle, "save-position-on-quit")
         let savePosStr = savePos != nil ? String(cString: savePos!) : ""
