@@ -1060,7 +1060,7 @@ class ViewLayer: CAMetalLayer {
             return result
         }
 
-        var err = createRenderContext()
+        let err = createRenderContext()
         if err < 0 {
             // ponytail: the previous fallback did `mpv_set_option_string("vo",
             // "libmpv")` here — but `vo` is a pre-init-only option, so after

@@ -243,9 +243,9 @@ struct TestAIMetalPipeline {
         mpv.applySmoothMotion()
 
         hwdecPtr = mpv_get_property_string(handle, "hwdec")
-        var vsyncPtr = mpv_get_property_string(handle, "video-sync")
-        var interpPtr = mpv_get_property_string(handle, "interpolation")
-        var tscalePtr = mpv_get_property_string(handle, "tscale")
+        let vsyncPtr = mpv_get_property_string(handle, "video-sync")
+        let interpPtr = mpv_get_property_string(handle, "interpolation")
+        let tscalePtr = mpv_get_property_string(handle, "tscale")
         let hwdecZero = hwdecPtr != nil ? String(cString: hwdecPtr!) : ""
         let vsync = vsyncPtr != nil ? String(cString: vsyncPtr!) : ""
         let interp = interpPtr != nil ? String(cString: interpPtr!) : ""
@@ -275,7 +275,7 @@ struct TestAIMetalPipeline {
         mpv.applyMotionInterpolation()
 
         hwdecPtr = mpv_get_property_string(handle, "hwdec")
-        var framedropPtr = mpv_get_property_string(handle, "hr-seek-framedrop")
+        let framedropPtr = mpv_get_property_string(handle, "hr-seek-framedrop")
         let hwdecSVP = hwdecPtr != nil ? String(cString: hwdecPtr!) : ""
         let framedrop = framedropPtr != nil ? String(cString: framedropPtr!) : ""
         mpv_free(hwdecPtr); mpv_free(framedropPtr)

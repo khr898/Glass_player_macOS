@@ -1,6 +1,10 @@
 #ifndef BridgingHeader_h
 #define BridgingHeader_h
 
+#ifndef GL_SILENCE_DEPRECATION
+#define GL_SILENCE_DEPRECATION 1
+#endif
+
 // ── mpv headers ──
 #include <mpv/client.h>
 #include <mpv/render.h>
