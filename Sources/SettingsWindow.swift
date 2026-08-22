@@ -865,10 +865,11 @@ class SettingsWindow: NSWindowController, NSTableViewDelegate, NSTableViewDataSo
         views.append(makePopUpRow(
             title: "Frame Generation Mode",
             key: "motionInterpolation",
-            options: ["off", "svp", "vapoursynth_60"],
+            options: ["off", "60fps", "svp", "vapoursynth_60"],
             defaultValue: "off",
             displayOptions: [
                 "Off (Default, Zero-Copy)",
+                "60 FPS Motion Interpolation (Built-in)",
                 "SVP 4 Mac / External Engine (IPC Bridge)",
                 "VapourSynth Optical Flow (60 FPS)"
             ],

@@ -204,7 +204,19 @@ struct TestAppVideoFeatures {
         testLog("\n  [Setting: Smooth Motion -> Mitchell-Netravali (Cinematic)]")
         testLog("  • tscale:                     \(tscaleMitch) \(tscaleMitch == "mitchell" ? "✓" : "✗")")
 
-        // 2.3 Test Motion Interpolation "svp" (Frame Generation / MEMC)
+        // 2.3 Test Motion Interpolation "60fps" (Built-in Progressive Frame Generation)
+        UserDefaults.standard.set("60fps", forKey: "motionInterpolation")
+        mpv.applyMotionInterpolation()
+        hwdec = mpv_get_property_string(handle, "hwdec")
+        var vf = mpv_get_property_string(handle, "vf")
+        let hwdec60 = hwdec != nil ? String(cString: hwdec!) : ""
+        let vf60 = vf != nil ? String(cString: vf!) : ""
+        mpv_free(hwdec); mpv_free(vf)
+        testLog("\n  [Setting: Motion Interpolation -> 60 FPS Native Filter]")
+        testLog("  • hwdec:                      \(hwdec60) \(hwdec60 == "videotoolbox-copy" ? "✓ (Copy for Progressive Generation)" : "✗")")
+        testLog("  • vf:                         \(vf60) \(vf60.contains("framerate") ? "✓ (Active 60 FPS Filter)" : "✗")")
+
+        // 2.4 Test Motion Interpolation "svp" (Frame Generation / MEMC)
         UserDefaults.standard.set("svp", forKey: "motionInterpolation")
         mpv.applyMotionInterpolation()
         hwdec = mpv_get_property_string(handle, "hwdec")
@@ -213,7 +225,7 @@ struct TestAppVideoFeatures {
         testLog("\n  [Setting: Motion Interpolation -> SVP 4 Mac (IPC Bridge)]")
         testLog("  • hwdec:                      \(hwdecSVP) \(hwdecSVP == "videotoolbox-copy" ? "✓ (Dynamic Copy for Optical Flow)" : "✗")")
 
-        // 2.4 Test Motion Interpolation "off" (Zero-Copy restoration)
+        // 2.5 Test Motion Interpolation "off" (Zero-Copy restoration)
         UserDefaults.standard.set("off", forKey: "motionInterpolation")
         mpv.applyMotionInterpolation()
         hwdec = mpv_get_property_string(handle, "hwdec")
@@ -222,7 +234,7 @@ struct TestAppVideoFeatures {
         testLog("\n  [Setting: Motion Interpolation -> Off]")
         testLog("  • hwdec:                      \(hwdecRestored) \(hwdecRestored == "videotoolbox" ? "✓ (Restored Direct Zero-Copy)" : "✗")")
 
-        // 2.5 Test Power-Aware Battery Saver logic
+        // 2.6 Test Power-Aware Battery Saver logic
         let onAC = !UniversalMetalRuntime.isRunningOnBattery()
         testLog("\n  [Power Gating: Hardware Power Source Detection]")
         testLog("  • Is on Battery:              \(UniversalMetalRuntime.isRunningOnBattery() ? "YES (Battery Power)" : "NO (AC Wall Power ✓)")")
@@ -230,37 +242,31 @@ struct TestAppVideoFeatures {
         testLog("  • Battery Saver on Battery:   \(UniversalMetalRuntime.shouldApplySmoothMotion(mode: "match_display", sourceFPS: 24.0, isBatterySaverEngaged: true) == false ? "ENGAGED ✓ (Pacing Downgraded)" : "FAILED ✗")")
 
         // ════════════════════════════════════════════════════════════════════════════
-        // TEST 3: AI Video Denoise & Artifact Reduction
+        // TEST 3: AI Video Denoise & Filter Coexistence
         // ════════════════════════════════════════════════════════════════════════════
         testLog("\n──────────────────────────────────────────────────────────────────")
-        testLog("TEST 3: AI Video Denoising & Artifact Reduction")
+        testLog("TEST 3: AI Video Denoising & Filter Coexistence")
         testLog("──────────────────────────────────────────────────────────────────")
 
-        // 3.1 Test "subtle" denoise
+        // 3.1 Test "subtle" denoise + "60fps" motion interpolation coexistence
+        UserDefaults.standard.set("60fps", forKey: "motionInterpolation")
         UserDefaults.standard.set("subtle", forKey: "aiDenoise")
         mpv.applyAIDenoise()
-        var vf = mpv_get_property_string(handle, "vf")
-        let vfSubtle = vf != nil ? String(cString: vf!) : ""
-        mpv_free(vf)
-        testLog("  [Setting: Subtle Denoise]")
-        testLog("  • Video Filter (vf):          \(vfSubtle) \(vfSubtle.contains("hqdn3d") ? "✓ (Active Denoising)" : "✗")")
-
-        // 3.2 Test "high" denoise
-        UserDefaults.standard.set("high", forKey: "aiDenoise")
-        mpv.applyAIDenoise()
         vf = mpv_get_property_string(handle, "vf")
-        let vfHigh = vf != nil ? String(cString: vf!) : ""
+        let vfCoexist = vf != nil ? String(cString: vf!) : ""
         mpv_free(vf)
-        testLog("\n  [Setting: High Artifact Reduction]")
-        testLog("  • Video Filter (vf):          \(vfHigh) \(vfHigh.contains("hqdn3d") ? "✓ (High Artifact Removal)" : "✗")")
+        testLog("  [Setting: Filter Coexistence (60 FPS + Subtle Denoise)]")
+        testLog("  • Video Filter (vf):          \(vfCoexist)")
+        testLog("  • Both Filters Present:       \(vfCoexist.contains("framerate") && vfCoexist.contains("hqdn3d") ? "YES ✓ (No Filter Conflicts)" : "NO ✗")")
 
-        // 3.3 Test "off" denoise
+        // 3.2 Test "off" denoise + "off" motion interpolation
+        UserDefaults.standard.set("off", forKey: "motionInterpolation")
         UserDefaults.standard.set("off", forKey: "aiDenoise")
         mpv.applyAIDenoise()
         vf = mpv_get_property_string(handle, "vf")
         let vfOff = vf != nil ? String(cString: vf!) : ""
         mpv_free(vf)
-        testLog("\n  [Setting: Off (Unaltered Stream)]")
+        testLog("\n  [Setting: All Filters Off]")
         testLog("  • Video Filter (vf):          \(vfOff.isEmpty ? "CLEARED ✓" : vfOff)")
 
         // ════════════════════════════════════════════════════════════════════════════

@@ -436,7 +436,7 @@ struct UniversalMetalRuntime {
         }
         let lowerMode = mode.lowercased()
         switch lowerMode {
-        case "svp", "ipc", "vapoursynth_60", "vpy":
+        case "60fps", "framerate_60", "2x", "svp", "ipc", "vapoursynth_60", "vpy":
             return true
         default:
             return false
@@ -457,7 +457,7 @@ struct UniversalMetalRuntime {
         switch lowerMode {
         case "off":
             return false
-        case "2x", "match_display", "oversample", "mitchell", "svp", "vapoursynth_60":
+        case "60fps", "framerate_60", "2x", "match_display", "oversample", "mitchell", "svp", "vapoursynth_60":
             return true
         default:
             return false
@@ -475,7 +475,7 @@ struct UniversalMetalRuntime {
         switch lowerMode {
         case "2x":
             return sourceFPS * 2.0
-        case "vapoursynth_60":
+        case "60fps", "framerate_60", "vapoursynth_60":
             return 60.0
         case "match_display", "svp", "ipc":
             return displayRefreshRate > 0 ? displayRefreshRate : sourceFPS * 2.0

@@ -1512,36 +1512,74 @@ class MPVController {
     }
 
     /// Configure optical flow / neural motion frame generation (MEMC).
-    /// When Off (default): guarantees direct zero-copy VideoToolbox decoding (hwdec=videotoolbox).
-    /// When Enabled: switches dynamically to videotoolbox-copy to feed frames to the optical flow filter.
-    func applyMotionInterpolation() {
-        let preference = UserDefaults.standard.bool(forKey: "batterySaverMode")
-        if UniversalMetalRuntime.shouldEngageBatterySaver(userPreference: preference) {
+    /// Re-evaluates and combines all active video filters (Frame Generation, AI Denoise, etc.).
+    /// Ensures multiple filters coexist without overwriting each other, and maintains zero-copy state.
+    func updateVideoFilters() {
+        var filters: [String] = []
+
+        let miMode = UserDefaults.standard.string(forKey: "motionInterpolation") ?? "off"
+        let batteryPreference = UserDefaults.standard.bool(forKey: "batterySaverMode")
+        let isBatterySaver = UniversalMetalRuntime.shouldEngageBatterySaver(userPreference: batteryPreference)
+
+        if !isBatterySaver {
+            switch miMode.lowercased() {
+            case "60fps", "framerate_60", "2x":
+                setPropertyString("hwdec", "videotoolbox-copy")
+                filters.append("framerate=fps=60:interp_start=0:interp_end=255:scene=8.2")
+                NSLog("[MPV] Frame Generation: 60 FPS Native Progressive Filter active (hwdec=videotoolbox-copy)")
+            case "vapoursynth_60", "vpy":
+                setPropertyString("hwdec", "videotoolbox-copy")
+                if let scriptPath = findMotionInterpolationScript() {
+                    filters.append("vapoursynth=\"\(scriptPath)\"")
+                    NSLog("[MPV] Frame Generation: VapourSynth Optical Flow active (%@)", scriptPath)
+                } else {
+                    filters.append("framerate=fps=60:interp_start=0:interp_end=255:scene=8.2")
+                    NSLog("[MPV] Frame Generation: VapourSynth script not found, fallback to 60 FPS filter")
+                }
+            case "svp", "ipc":
+                setPropertyString("hwdec", "videotoolbox-copy")
+                unlink("/tmp/mpvsocket")
+                setPropertyString("input-ipc-server", "/tmp/mpvsocket")
+                NSLog("[MPV] Frame Generation: SVP IPC socket enabled (/tmp/mpvsocket, hwdec=videotoolbox-copy)")
+            case "off":
+                fallthrough
+            default:
+                setPropertyString("hwdec", "videotoolbox")
+                NSLog("[MPV] Frame Generation: Off (hwdec=videotoolbox zero-copy)")
+            }
+        } else {
             setPropertyString("hwdec", "videotoolbox")
-            return
+            NSLog("[MPV] Frame Generation: Gated off by Battery Saver")
         }
 
-        let mode = UserDefaults.standard.string(forKey: "motionInterpolation") ?? "off"
-        switch mode.lowercased() {
-        case "svp", "ipc":
-            setPropertyString("input-ipc-server", "/tmp/mpvsocket")
-            setPropertyString("hwdec", "videotoolbox-copy")
-            NSLog("[MPV] Motion Interpolation: SVP IPC socket enabled (/tmp/mpvsocket, hwdec=videotoolbox-copy)")
-        case "vapoursynth_60", "vpy":
-            if let scriptPath = findMotionInterpolationScript() {
-                setPropertyString("hwdec", "videotoolbox-copy")
-                setPropertyString("vf", "vapoursynth=\"\(scriptPath)\"")
-                NSLog("[MPV] Motion Interpolation: VapourSynth 60 FPS active (%@)", scriptPath)
-            } else {
-                setPropertyString("hwdec", "videotoolbox")
-                NSLog("[MPV] Motion Interpolation: VapourSynth script not found, fallback to zero-copy")
+        // AI Video Denoise
+        if !isBatterySaver {
+            let aiMode = UserDefaults.standard.string(forKey: "aiDenoise") ?? "off"
+            switch aiMode.lowercased() {
+            case "subtle":
+                filters.append("hqdn3d=1.5:1.5:3:3")
+                NSLog("[MPV] AI Denoise: Subtle (hqdn3d=1.5:1.5:3:3)")
+            case "high":
+                filters.append("hqdn3d=3.0:3.0:6.0:6.0")
+                NSLog("[MPV] AI Denoise: High (hqdn3d=3.0:3.0:6.0:6.0)")
+            default:
+                break
             }
-        case "off":
-            fallthrough
-        default:
-            setPropertyString("hwdec", "videotoolbox")
-            NSLog("[MPV] Motion Interpolation: Off (hwdec=videotoolbox zero-copy)")
         }
+
+        let combinedVF = filters.joined(separator: ",")
+        setPropertyString("vf", combinedVF)
+        NSLog("[MPV] Updated video filter chain (vf): '%@'", combinedVF)
+    }
+
+    /// Configure optical flow / neural motion frame generation (MEMC).
+    func applyMotionInterpolation() {
+        updateVideoFilters()
+    }
+
+    /// Configure real-time AI artifact removal and temporal noise reduction.
+    func applyAIDenoise() {
+        updateVideoFilters()
     }
 
     /// Locate the bundled or installed VapourSynth motion interpolation script.
@@ -1565,24 +1603,6 @@ class MPVController {
     func applyMetalFXFrameInterpolation() {
         applySmoothMotion()
         applyMotionInterpolation()
-    }
-
-    /// Configure real-time AI artifact removal and temporal noise reduction.
-    func applyAIDenoise() {
-        let mode = UserDefaults.standard.string(forKey: "aiDenoise") ?? "off"
-        switch mode.lowercased() {
-        case "subtle":
-            setPropertyString("vf", "hqdn3d=1.5:1.5:3:3")
-            NSLog("[MPV] AI Denoise: Subtle (hqdn3d=1.5:1.5:3:3)")
-        case "high":
-            setPropertyString("vf", "hqdn3d=3.0:3.0:6.0:6.0")
-            NSLog("[MPV] AI Denoise: High (hqdn3d=3.0:3.0:6.0:6.0)")
-        case "off":
-            fallthrough
-        default:
-            setPropertyString("vf", "")
-            NSLog("[MPV] AI Denoise: Off")
-        }
     }
 
     /// Flush the current file's playback position to the watch-later dir.

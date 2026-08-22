@@ -265,6 +265,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
         // Motion Interpolation Gate (Frame Generation / MEMC)
         assert(UniversalMetalRuntime.shouldApplyMotionInterpolation(
+            mode: "60fps", sourceFPS: 24.0, isBatterySaverEngaged: false) == true)
+        assert(UniversalMetalRuntime.shouldApplyMotionInterpolation(
             mode: "svp", sourceFPS: 24.0, isBatterySaverEngaged: false) == true)
         assert(UniversalMetalRuntime.shouldApplyMotionInterpolation(
             mode: "vapoursynth_60", sourceFPS: 24.0, isBatterySaverEngaged: false) == true)

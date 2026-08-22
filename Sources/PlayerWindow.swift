@@ -1156,6 +1156,7 @@ class PlayerWindow: NSWindowController, NSWindowDelegate, MPVControllerDelegate,
 
         let miOptions: [(String, String)] = [
             ("off", "Off (Default, Zero-Copy)"),
+            ("60fps", "60 FPS Motion Interpolation (Built-in)"),
             ("svp", "SVP 4 Mac (IPC Bridge)"),
             ("vapoursynth_60", "VapourSynth Optical Flow (60 FPS)")
         ]
