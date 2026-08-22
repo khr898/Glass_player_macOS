@@ -292,11 +292,15 @@ class MPVController {
 
     // MARK: - Initialization
 
-    func initialize() {
+    func initialize(ipcServer: String? = nil) {
         // 1. Create mpv handle
         mpvHandle = mpv_create()
         guard mpvHandle != nil else {
             fatalError("[MPV] Failed to create mpv instance")
+        }
+
+        if let ipc = ipcServer, !ipc.isEmpty {
+            setOption("input-ipc-server", ipc)
         }
 
         // 2. Set critical options BEFORE mpv_initialize
@@ -1214,7 +1218,7 @@ class MPVController {
         }
     }
 
-    private func setOption(_ name: String, _ value: String) {
+    func setOption(_ name: String, _ value: String) {
         let err = mpv_set_option_string(mpvHandle, name, value)
         if err < 0 {
             NSLog("[MPV] Warning: failed to set %@=%@: %s", name, value,
