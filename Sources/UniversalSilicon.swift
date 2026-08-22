@@ -484,6 +484,19 @@ struct UniversalMetalRuntime {
         }
     }
 
+    /// Get the maximum refresh rate of the current active screen (e.g. 120Hz for ProMotion, 60Hz for standard).
+    static func currentDisplayRefreshRate() -> Double {
+        if let maxFPS = NSScreen.main?.maximumFramesPerSecond, maxFPS > 0 {
+            return Double(maxFPS)
+        }
+        for screen in NSScreen.screens {
+            if screen.maximumFramesPerSecond > 0 {
+                return Double(screen.maximumFramesPerSecond)
+            }
+        }
+        return 120.0
+    }
+
     /// Decision function: should AI Denoise / artifact reduction be applied?
     static func shouldApplyAIDenoise(
         mode: String,

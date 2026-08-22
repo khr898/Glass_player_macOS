@@ -352,6 +352,8 @@ class MPVController {
         // Quality
         setOption("profile", "high-quality")
         setOption("video-sync", "display-resample")
+        let initRefresh = Int(UniversalMetalRuntime.currentDisplayRefreshRate())
+        setOption("override-display-fps", "\(initRefresh)")
 
         // Display P3 wide gamut – matches MacBook Pro's native panel gamut.
         // mpv renders in P3 colorspace with standard gamma for maximum color.
@@ -1479,34 +1481,35 @@ class MPVController {
             ?? UserDefaults.standard.string(forKey: "metalFXFrameInterpolation")
             ?? "match_display"
 
+        let refreshRate = Int(UniversalMetalRuntime.currentDisplayRefreshRate())
+
         switch mode.lowercased() {
         case "match_display", "auto", "oversample", "2x":
             setPropertyString("video-sync", "display-resample")
             setPropertyString("interpolation", "yes")
             setPropertyString("tscale", "oversample")
             setPropertyString("blend-subtitles", "yes")
-            setPropertyString("override-display-fps", "0")
-            NSLog("[MPV] Smooth Motion: Active (oversample, zero-copy display-resample)")
+            setPropertyString("override-display-fps", "\(refreshRate)")
+            NSLog("[MPV] Smooth Motion: Active (oversample %d Hz, zero-copy display-resample)", refreshRate)
         case "mitchell":
             setPropertyString("video-sync", "display-resample")
             setPropertyString("interpolation", "yes")
             setPropertyString("tscale", "mitchell")
             setPropertyString("blend-subtitles", "yes")
-            setPropertyString("override-display-fps", "0")
-            NSLog("[MPV] Smooth Motion: Active (mitchell cinematic, zero-copy display-resample)")
+            setPropertyString("override-display-fps", "\(refreshRate)")
+            NSLog("[MPV] Smooth Motion: Active (mitchell cinematic %d Hz, zero-copy display-resample)", refreshRate)
         case "linear":
             setPropertyString("video-sync", "display-resample")
             setPropertyString("interpolation", "yes")
             setPropertyString("tscale", "linear")
             setPropertyString("blend-subtitles", "yes")
-            setPropertyString("override-display-fps", "0")
-            NSLog("[MPV] Smooth Motion: Active (linear, zero-copy display-resample)")
+            setPropertyString("override-display-fps", "\(refreshRate)")
+            NSLog("[MPV] Smooth Motion: Active (linear %d Hz, zero-copy display-resample)", refreshRate)
         case "off":
             fallthrough
         default:
             setPropertyString("video-sync", "audio")
             setPropertyString("interpolation", "no")
-            setPropertyString("override-display-fps", "0")
             NSLog("[MPV] Smooth Motion: Off (Native FPS audio sync)")
         }
     }
