@@ -1526,6 +1526,14 @@ class MPVController {
 
         if !isBatterySaver {
             switch miMode.lowercased() {
+            case "anime_mci", "mci":
+                setPropertyString("hwdec", "videotoolbox-copy")
+                filters.append("minterpolate=fps=60:mi_mode=mci:mc_mode=aobmc:me_mode=bidir:me=epzs:vsbmc=1:scd=fd:scd_threshold=8.0")
+                NSLog("[MPV] Frame Generation: Anime Motion-Compensated In-Betweening active (60 FPS, hwdec=videotoolbox-copy)")
+            case "anime_flow", "anime_dedup", "dedup":
+                setPropertyString("hwdec", "videotoolbox-copy")
+                filters.append("mpdecimate=hi=768:lo=320:frac=0.33,framerate=fps=60:interp_start=0:interp_end=255:scene=8.2")
+                NSLog("[MPV] Frame Generation: Anime Smooth Flow with Cadence Deduplication active (60 FPS, hwdec=videotoolbox-copy)")
             case "60fps", "framerate_60", "2x":
                 setPropertyString("hwdec", "videotoolbox-copy")
                 filters.append("framerate=fps=60:interp_start=0:interp_end=255:scene=8.2")
@@ -1536,11 +1544,12 @@ class MPVController {
                     filters.append("vapoursynth=\"\(scriptPath)\"")
                     NSLog("[MPV] Frame Generation: VapourSynth Optical Flow active (%@)", scriptPath)
                 } else {
-                    filters.append("framerate=fps=60:interp_start=0:interp_end=255:scene=8.2")
-                    NSLog("[MPV] Frame Generation: VapourSynth script not found, fallback to 60 FPS filter")
+                    filters.append("mpdecimate=hi=768:lo=320:frac=0.33,framerate=fps=60:interp_start=0:interp_end=255:scene=8.2")
+                    NSLog("[MPV] Frame Generation: VapourSynth script not found, fallback to Anime Flow")
                 }
             case "svp", "ipc":
                 setPropertyString("hwdec", "videotoolbox-copy")
+                setPropertyString("hr-seek-framedrop", "no")
                 unlink("/tmp/mpvsocket")
                 setPropertyString("input-ipc-server", "/tmp/mpvsocket")
                 NSLog("[MPV] Frame Generation: SVP IPC socket enabled (/tmp/mpvsocket, hwdec=videotoolbox-copy)")

@@ -204,11 +204,35 @@ struct TestAppVideoFeatures {
         testLog("\n  [Setting: Smooth Motion -> Mitchell-Netravali (Cinematic)]")
         testLog("  • tscale:                     \(tscaleMitch) \(tscaleMitch == "mitchell" ? "✓" : "✗")")
 
-        // 2.3 Test Motion Interpolation "60fps" (Built-in Progressive Frame Generation)
-        UserDefaults.standard.set("60fps", forKey: "motionInterpolation")
+        // 2.3A Test Anime Motion Compensated Interpolation "anime_mci" (MCI In-Betweening)
+        UserDefaults.standard.set("anime_mci", forKey: "motionInterpolation")
         mpv.applyMotionInterpolation()
         hwdec = mpv_get_property_string(handle, "hwdec")
         var vf = mpv_get_property_string(handle, "vf")
+        let hwdecMCI = hwdec != nil ? String(cString: hwdec!) : ""
+        let vfMCI = vf != nil ? String(cString: vf!) : ""
+        mpv_free(hwdec); mpv_free(vf)
+        testLog("\n  [Setting: Motion Interpolation -> Anime MCI (In-Betweening)]")
+        testLog("  • hwdec:                      \(hwdecMCI) \(hwdecMCI == "videotoolbox-copy" ? "✓ (Copy for Neural/Block Matching)" : "✗")")
+        testLog("  • vf:                         \(vfMCI) \(vfMCI.contains("minterpolate") ? "✓ (Active Bidirectional MCI)" : "✗")")
+
+        // 2.3B Test Anime Smooth Flow "anime_flow" (Cadence Deduplication + Flow)
+        UserDefaults.standard.set("anime_flow", forKey: "motionInterpolation")
+        mpv.applyMotionInterpolation()
+        hwdec = mpv_get_property_string(handle, "hwdec")
+        vf = mpv_get_property_string(handle, "vf")
+        let hwdecFlow = hwdec != nil ? String(cString: hwdec!) : ""
+        let vfFlow = vf != nil ? String(cString: vf!) : ""
+        mpv_free(hwdec); mpv_free(vf)
+        testLog("\n  [Setting: Motion Interpolation -> Anime Smooth Flow (Dedup)]")
+        testLog("  • hwdec:                      \(hwdecFlow) \(hwdecFlow == "videotoolbox-copy" ? "✓ (Copy for Cadence Removal)" : "✗")")
+        testLog("  • vf:                         \(vfFlow) \(vfFlow.contains("mpdecimate") ? "✓ (Active mpdecimate Dedup + Resample)" : "✗")")
+
+        // 2.3C Test Motion Interpolation "60fps" (Built-in Progressive Frame Generation)
+        UserDefaults.standard.set("60fps", forKey: "motionInterpolation")
+        mpv.applyMotionInterpolation()
+        hwdec = mpv_get_property_string(handle, "hwdec")
+        vf = mpv_get_property_string(handle, "vf")
         let hwdec60 = hwdec != nil ? String(cString: hwdec!) : ""
         let vf60 = vf != nil ? String(cString: vf!) : ""
         mpv_free(hwdec); mpv_free(vf)

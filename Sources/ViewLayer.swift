@@ -208,7 +208,9 @@ class ViewLayer: CAMetalLayer {
     var motionInterpolationStatusString: String {
         let mode = UserDefaults.standard.string(forKey: "motionInterpolation") ?? "off"
         if mode == "off" { return "Off (Direct Zero-Copy)" }
-        if mode == "60fps" || mode == "framerate_60" { return "60 FPS (Native Interpolation)" }
+        if mode == "anime_mci" || mode == "mci" { return "Anime MCI 60 FPS (In-Betweening)" }
+        if mode == "anime_flow" || mode == "dedup" { return "Anime Flow 60 FPS (Dedup)" }
+        if mode == "60fps" || mode == "framerate_60" { return "60 FPS (Native Progressive)" }
         if mode == "svp" || mode == "ipc" { return "SVP 4 Mac (IPC Bridge)" }
         if mode == "vapoursynth_60" || mode == "vpy" { return "VapourSynth 60 FPS (Optical Flow)" }
         return mode.capitalized

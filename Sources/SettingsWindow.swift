@@ -865,15 +865,17 @@ class SettingsWindow: NSWindowController, NSTableViewDelegate, NSTableViewDataSo
         views.append(makePopUpRow(
             title: "Frame Generation Mode",
             key: "motionInterpolation",
-            options: ["off", "60fps", "svp", "vapoursynth_60"],
+            options: ["off", "anime_mci", "anime_flow", "60fps", "svp", "vapoursynth_60"],
             defaultValue: "off",
             displayOptions: [
                 "Off (Default, Zero-Copy)",
-                "60 FPS Motion Interpolation (Built-in)",
+                "Anime Motion Compensated (60 FPS - Deep In-Betweening)",
+                "Anime Smooth Flow (60 FPS - Cadence Dedup)",
+                "Standard 60 FPS (Native Progressive)",
                 "SVP 4 Mac / External Engine (IPC Bridge)",
                 "VapourSynth Optical Flow (60 FPS)"
             ],
-            help: "Synthesizes genuine intermediate frames for 60/120 FPS high motion (Soap Opera Effect). Requires optical flow vector processing."
+            help: "Synthesizes genuine intermediate frames for 60/120 FPS high motion. Anime modes perform cadence deduplication (removing 8fps/12fps duplicate holds) and bidirectional in-betweening for video-game-like fluidity."
         ))
 
         views.append(makeSectionHeader("AI Denoise & Enhancement"))

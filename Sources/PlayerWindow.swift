@@ -1156,7 +1156,9 @@ class PlayerWindow: NSWindowController, NSWindowDelegate, MPVControllerDelegate,
 
         let miOptions: [(String, String)] = [
             ("off", "Off (Default, Zero-Copy)"),
-            ("60fps", "60 FPS Motion Interpolation (Built-in)"),
+            ("anime_mci", "Anime Motion Compensated (60 FPS - Deep In-Betweening)"),
+            ("anime_flow", "Anime Smooth Flow (60 FPS - Cadence Dedup)"),
+            ("60fps", "Standard 60 FPS (Native Progressive)"),
             ("svp", "SVP 4 Mac (IPC Bridge)"),
             ("vapoursynth_60", "VapourSynth Optical Flow (60 FPS)")
         ]
@@ -1797,7 +1799,10 @@ class PlayerWindow: NSWindowController, NSWindowDelegate, MPVControllerDelegate,
                 mode: miSetting,
                 displayRefreshRate: 120.0
             )
-            badgeStack.addArrangedSubview(makeFormatBadge(String(format: "%.0f FPS MEMC", effFPS),
+            let badgeLabel = (miSetting == "anime_mci" || miSetting == "mci") ? "Anime MCI 60 FPS" :
+                             (miSetting == "anime_flow" || miSetting == "dedup") ? "Anime Flow 60 FPS" :
+                             String(format: "%.0f FPS MEMC", effFPS)
+            badgeStack.addArrangedSubview(makeFormatBadge(badgeLabel,
                 bg: NSColor(red: 0.2, green: 0.75, blue: 0.45, alpha: 0.9)))
         } else if isSMActive && smSetting != "off" {
             badgeStack.addArrangedSubview(makeFormatBadge("Smooth Motion",

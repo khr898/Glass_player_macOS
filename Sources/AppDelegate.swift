@@ -265,6 +265,10 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
         // Motion Interpolation Gate (Frame Generation / MEMC)
         assert(UniversalMetalRuntime.shouldApplyMotionInterpolation(
+            mode: "anime_mci", sourceFPS: 24.0, isBatterySaverEngaged: false) == true)
+        assert(UniversalMetalRuntime.shouldApplyMotionInterpolation(
+            mode: "anime_flow", sourceFPS: 24.0, isBatterySaverEngaged: false) == true)
+        assert(UniversalMetalRuntime.shouldApplyMotionInterpolation(
             mode: "60fps", sourceFPS: 24.0, isBatterySaverEngaged: false) == true)
         assert(UniversalMetalRuntime.shouldApplyMotionInterpolation(
             mode: "svp", sourceFPS: 24.0, isBatterySaverEngaged: false) == true)
@@ -273,7 +277,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         assert(UniversalMetalRuntime.shouldApplyMotionInterpolation(
             mode: "off", sourceFPS: 24.0, isBatterySaverEngaged: false) == false)
         assert(UniversalMetalRuntime.shouldApplyMotionInterpolation(
-            mode: "svp", sourceFPS: 24.0, isBatterySaverEngaged: true) == false)
+            mode: "anime_mci", sourceFPS: 24.0, isBatterySaverEngaged: true) == false)
 
         // Frame Interpolation Gate (Legacy compatibility)
         assert(UniversalMetalRuntime.shouldApplyFrameInterpolation(
