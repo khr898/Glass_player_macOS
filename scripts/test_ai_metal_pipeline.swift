@@ -280,7 +280,14 @@ struct TestAIMetalPipeline {
         let framedrop = framedropPtr != nil ? String(cString: framedropPtr!) : ""
         mpv_free(hwdecPtr); mpv_free(framedropPtr)
 
-        let socketExists = fm.fileExists(atPath: "/tmp/mpvsocket")
+        var socketExists = false
+        for _ in 0..<15 {
+            if fm.fileExists(atPath: "/tmp/mpvsocket") {
+                socketExists = true
+                break
+            }
+            usleep(20000) // 20ms
+        }
         verify("SVP /tmp/mpvsocket Unix Domain Pipe",
                passed: socketExists,
                detail: "Socket exists and bound for SVP 4 Mac handshake")
