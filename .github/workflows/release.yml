@@ -10,7 +10,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Tag to release (e.g. v2.2.0). Must already exist.'
+        description: 'Tag to release (e.g. v3.1.0). Must already exist.'
         required: true
         type: string
 
@@ -56,43 +56,79 @@ jobs:
           echo "Resolved tag: $TAG_NAME"
 
   build:
-    name: Build (macOS arm64)
+    name: Build & Bundle (macOS arm64)
     needs: get-version
-    runs-on: macos-26
+    runs-on: macos-latest
     steps:
       - name: Checkout Code
         uses: actions/checkout@v4
 
-      # ─── macOS Build Strategy ─────────────────────────────────────────────
-      - name: Install mpv + Vulkan stack (macOS)
+      # ─── macOS Dependencies Strategy ──────────────────────────────────────
+      - name: Install & Update Core Toolchain Dependencies
         env:
           HOMEBREW_NO_INSTALL_CLEANUP: 1
-          HOMEBREW_NO_AUTO_UPDATE: 1
+          HOMEBREW_NO_AUTO_UPDATE: 0
         run: |
-          # mpv pulls libplacebo + vulkan-loader transitively; molten-vk is a
-          # runtime ICD dep (loaded via JSON, not linked) so install it
-          # explicitly. build.sh enforces libplacebo >= 7.360.1 (color-patch
-          # bug) and bundles MoltenVK + the ICD manifest into the app.
-          brew install mpv molten-vk || { brew update-reset && brew install mpv molten-vk; }
-          # Pin to latest libplacebo + vulkan-loader + molten-vk to avoid the
-          # color-patch regression (libplacebo < 7.360.1).
-          brew upgrade libplacebo vulkan-loader molten-vk mpv 2>/dev/null || true
+          echo "=== Installing/Updating Homebrew dependencies ==="
+          brew update
+          # Install and pin mpv, ffmpeg, molten-vk, libplacebo, and vulkan-loader
+          brew install mpv ffmpeg molten-vk libplacebo vulkan-loader || {
+            brew update-reset && brew install mpv ffmpeg molten-vk libplacebo vulkan-loader
+          }
+          brew upgrade mpv ffmpeg molten-vk libplacebo vulkan-loader 2>/dev/null || true
+          echo "  mpv:           $(brew list --versions mpv)"
+          echo "  ffmpeg:        $(brew list --versions ffmpeg)"
+          echo "  libplacebo:    $(brew list --versions libplacebo)"
+          echo "  vulkan-loader: $(brew list --versions vulkan-loader)"
+          echo "  molten-vk:     $(brew list --versions molten-vk)"
 
-      - name: Set App Version in Info.plist (macOS)
+      - name: Set App Version in Info.plist
         run: |
           plutil -replace CFBundleShortVersionString -string "${{ needs.get-version.outputs.version }}" Info.plist
 
-      - name: Build App & Generate DMG Bundle (macOS)
+      - name: Build Self-Contained App & DMG Package
+        env:
+          ENSURE_LATEST_DEPS: 1
+          NO_INSTALL: 1
+          SKIP_SIGN: 0
+          CREATE_DMG: 1
+          BUILD_PROFILE: optimized
         run: |
-          chmod +x build.sh
-          NO_INSTALL=1 SKIP_SIGN=1 CREATE_DMG=1 BUILD_PROFILE=optimized ./build.sh
+          chmod +x build.sh scripts/*.sh test_pipeline.sh
+          ./build.sh
 
-      - name: Verify DMG built (macOS)
+      - name: Verify Bundle Self-Containment & Zero External Dylib Leaks
+        run: |
+          echo "=== Scanning all Mach-O binaries for external dependency leaks ==="
+          APP_BUNDLE="build/macos/optimized/Glass Player.app"
+          if [[ ! -d "$APP_BUNDLE" ]]; then
+            echo "❌ ERROR: App bundle not found at $APP_BUNDLE"
+            exit 1
+          fi
+
+          LEAK=""
+          while IFS= read -r -d '' f; do
+            file "$f" | grep -qE 'Mach-O|universal' || continue
+            if otool -L "$f" 2>/dev/null | tail -n +2 | awk '{print $1}' | grep -E '^/opt/homebrew|^/usr/local|^/opt/'; then
+              echo "❌ ERROR: External dylib leaked into bundle: $f"
+              LEAK=1
+            fi
+          done < <(find "$APP_BUNDLE" -type f -print0)
+
+          if [[ -n "$LEAK" ]]; then
+            echo "❌ Bundle verification failed due to leaked dylib dependencies."
+            exit 1
+          fi
+          echo "✓ Bundle is 100% self-contained with zero Homebrew/system leaks."
+
+      - name: Run Video Feature Test Suite on Bundled Frameworks
+        run: |
+          chmod +x ./scripts/test_video.sh
+          ./scripts/test_video.sh
+
+      - name: Verify & Package DMG Artifact
         run: |
           test -f build/macos/optimized/GlassPlayer.dmg
-
-      - name: Rename DMG Package (macOS)
-        run: |
           mv -f build/macos/optimized/GlassPlayer.dmg "build/macos/optimized/GlassPlayer-${{ needs.get-version.outputs.version }}-macOS-arm64.dmg"
           ls -la build/macos/optimized/GlassPlayer-*.dmg
 
@@ -131,8 +167,11 @@ jobs:
           body: |
             ## Glass Player ${{ needs.get-version.outputs.version }}
 
+            A high-performance native macOS video player built in Swift on top of libmpv and Metal 4 / MetalFX for Apple Silicon.
+
             ### Installation
             - **macOS (Apple Silicon)**: Download `GlassPlayer-${{ needs.get-version.outputs.version }}-macOS-arm64.dmg`
 
             ### Requirements
             - **macOS**: macOS 14.0 (Sonoma) or later
+            - **Hardware**: Apple Silicon (M1/M2/M3/M4/M5)

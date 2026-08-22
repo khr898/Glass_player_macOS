@@ -133,7 +133,7 @@ struct TestRunner {
             ("192.168.1.100:8080/My Video.mp4", "http://192.168.1.100:8080/My%20Video.mp4"),
             ("example.com/videos/My Video.mp4", "https://example.com/videos/My%20Video.mp4"),
             // Local file paths untouched
-            ("/Users/user/Movies/My Video File.mp4", "/Users/user/Movies/My Video File.mp4"),
+            ("/Users/example/Movies/My Video File.mp4", "/Users/example/Movies/My Video File.mp4"),
             ("~/Movies/My Video File.mp4", "~/Movies/My Video File.mp4"),
             // Query parameters with spaces/special characters
             ("https://example.com/video?title=My Movie&res=1080", "https://example.com/video?title=My%20Movie&res=1080"),

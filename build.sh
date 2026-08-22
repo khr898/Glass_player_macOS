@@ -276,6 +276,7 @@ if [ -f "$VULKAN_LOADER_LIB" ]; then
     bundle_lib "$VULKAN_LOADER_LIB"
 fi
 process_deps "$FRAMEWORKS_DIR/libMoltenVK.dylib"
+ln -sf libmpv.2.dylib "$FRAMEWORKS_DIR/libmpv.dylib" 2>/dev/null || true
 
 # ─── Lower deployment floor to the app target ─────────────────────────
 # Homebrew bottles build for the build machine's macOS (here 26.0), so every

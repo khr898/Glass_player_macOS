@@ -26,7 +26,7 @@ final class MPVIPCClient {
     }
 
     func connect(retries: Int = 10, delayMs: UInt32 = 100_000) -> Bool {
-        for _ in 0..<retries {
+        for attempt in 0..<retries {
             let fd = socket(AF_UNIX, SOCK_STREAM, 0)
             guard fd >= 0 else {
                 usleep(delayMs)
@@ -34,10 +34,14 @@ final class MPVIPCClient {
             }
 
             var addr = sockaddr_un()
+            addr.sun_len = UInt8(MemoryLayout<sockaddr_un>.size)
             addr.sun_family = sa_family_t(AF_UNIX)
             let maxLen = MemoryLayout.size(ofValue: addr.sun_path)
-            _ = socketPath.withCString { cstr in
-                strncpy(&addr.sun_path.0, cstr, maxLen - 1)
+            withUnsafeMutablePointer(to: &addr.sun_path) { ptr in
+                let rawPtr = UnsafeMutableRawPointer(ptr).assumingMemoryBound(to: CChar.self)
+                _ = socketPath.withCString { cstr in
+                    strncpy(rawPtr, cstr, maxLen - 1)
+                }
             }
 
             let len = socklen_t(MemoryLayout<sockaddr_un>.size)
@@ -51,7 +55,11 @@ final class MPVIPCClient {
                 socketFD = fd
                 return true
             }
+            let err = errno
             close(fd)
+            if attempt == retries - 1 {
+                print("  [DEBUG] Socket connect failed with errno \(err): \(String(cString: strerror(err))) at path '\(socketPath)' (exists=\(FileManager.default.fileExists(atPath: socketPath)))")
+            }
             usleep(delayMs)
         }
         return false
@@ -123,8 +131,9 @@ struct TestAIMetalPipeline {
         testLog("==================================================================")
 
         let fm = FileManager.default
+        let currentDir = fm.currentDirectoryPath
         let testVideoPath = "/tmp/glass_player_stepped_anime_test.mp4"
-        let ipcSocketPath = "/tmp/glass_player_ipc_test.sock"
+        let ipcSocketPath = "\(currentDir)/build/glass_player_ipc_test.sock"
 
         // Step 1: Synthesize a 24fps Stepped Anime Video (simulating 8/12fps character cadence)
         testLog("\n[Phase 1] Synthesizing Stepped-Cadence Video Source...")
@@ -377,6 +386,7 @@ struct TestAIMetalPipeline {
 
         testLog("  • Active Metal Device: \(device.name)")
         testLog("  • Metal Architecture: \(m4 ? "Metal 4 (macOS 26+ Ultra Mode ✓)" : "Metal 3 / Universal Apple Silicon (macOS 14-15 & VM ✓)")")
+        testLog("  • MetalFX Temporal Super-Resolution: \(mfxTemporal ? "Supported ✓" : "Unsupported (Spatial Active) ✓")")
         testLog("  • Metal 4 Neural Tensor Shaders: \(m4Neural ? "Active (Apple Neural Engine / Tensor SIMD)" : "Gated / Graceful Vector SIMD Fallback ✓")")
         testLog("  • Metal 4 Hardware Frame Interpolation: \(m4FrameInterp ? "Direct GPU HW" : "Active via Self-Contained MCI / Flow Engine ✓")")
 

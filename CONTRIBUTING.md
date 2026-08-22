@@ -59,16 +59,18 @@ xattr -cr "build/macos/optimized/Glass Player.app"
 
 ## Test
 
-There is currently no automated test suite. Before opening a pull request:
+Before opening a pull request, run the automated test suites:
 
-1. Run `./build.sh` from a clean checkout and confirm it succeeds with no
-   errors.
-2. Launch the built app and verify it opens the Welcome window and can play a
-   local file or URL.
-3. If your change touches a specific feature (Anime4K presets, rclone browser,
-   HDR detection, shortcuts, etc.), exercise that feature manually.
-
-A follow‑up contribution to add a smoke test harness would be welcome.
+1. Run the end-to-end video features test suite:
+   ```sh
+   ./scripts/test_video.sh
+   ```
+2. Run the autonomous AI & Metal stream pipeline analyzer:
+   ```sh
+   ./test_pipeline.sh
+   ```
+3. Run `./build.sh` from a clean checkout and confirm it succeeds with no errors.
+4. Launch the built app and verify basic playback of local files and URLs.
 
 ## Branch and pull request workflow
 
