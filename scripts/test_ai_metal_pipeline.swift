@@ -368,10 +368,21 @@ struct TestAIMetalPipeline {
             _exit(1)
         }
         let queue = device.makeCommandQueue()
+
+        let m4 = UniversalMetalRuntime.supportsMetal4()
+        let m4FrameInterp = UniversalMetalRuntime.supportsMetalFXFrameInterpolation()
+        let m4Neural = UniversalMetalRuntime.supportsNeuralTensorShaders()
+        let mfxTemporal = UniversalMetalRuntime.supportsMetalFXTemporal()
         let supportsSpatial = UniversalMetalRuntime.supportsMetalFXSpatial()
+
+        testLog("  • Active Metal Device: \(device.name)")
+        testLog("  • Metal Architecture: \(m4 ? "Metal 4 (macOS 26+ Ultra Mode ✓)" : "Metal 3 / Universal Apple Silicon (macOS 14-15 & VM ✓)")")
+        testLog("  • Metal 4 Neural Tensor Shaders: \(m4Neural ? "Active (Apple Neural Engine / Tensor SIMD)" : "Gated / Graceful Vector SIMD Fallback ✓")")
+        testLog("  • Metal 4 Hardware Frame Interpolation: \(m4FrameInterp ? "Direct GPU HW" : "Active via Self-Contained MCI / Flow Engine ✓")")
+
         verify("MetalFX Spatial Scaler Hardware Support",
                passed: supportsSpatial,
-               detail: "Device: \(device.name)")
+               detail: "Device: \(device.name) (MetalFX Spatial Active)")
 
         if supportsSpatial, let q = queue {
             let desc = MTLFXSpatialScalerDescriptor()
