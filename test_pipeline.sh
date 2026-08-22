@@ -4,14 +4,37 @@ set -e
 PROJECT_DIR="$(cd "$(dirname "$0")" && pwd)"
 mkdir -p "$PROJECT_DIR/build"
 
-# Always ensure the test runner is compiled and up-to-date
+# Locate Glass Player bundled frameworks
+APP_BUNDLE="/Applications/Glass Player.app"
+if [[ ! -d "$APP_BUNDLE" ]]; then
+    APP_BUNDLE="$PROJECT_DIR/build/macos/optimized/Glass Player.app"
+fi
+
+if [[ ! -d "$APP_BUNDLE" ]]; then
+    echo "=== Glass Player.app not found. Building self-contained bundle first... ==="
+    "$PROJECT_DIR/build.sh"
+fi
+
+FRAMEWORKS_DIR="$APP_BUNDLE/Contents/Frameworks"
+if [[ ! -d "$FRAMEWORKS_DIR" ]]; then
+    echo "❌ ERROR: Frameworks directory not found in $APP_BUNDLE"
+    exit 1
+fi
+
+ln -sf libmpv.2.dylib "$FRAMEWORKS_DIR/libmpv.dylib" 2>/dev/null || true
+
+# Strictly enforce ONLY Glass Player bundled frameworks (No Homebrew dylibs)
+export DYLD_LIBRARY_PATH="$FRAMEWORKS_DIR"
+export DYLD_FALLBACK_LIBRARY_PATH="$FRAMEWORKS_DIR"
+
 if [[ ! -f "$PROJECT_DIR/build/test_ai_metal_pipeline" ]] || [[ "$1" == "--rebuild" ]]; then
-    echo "=== Compiling Autonomous AI & Metal Stream Analyzer ==="
+    echo "=== Compiling Autonomous AI & Metal Stream Analyzer (Using ONLY Glass Player Bundled Binaries) ==="
     swiftc -module-cache-path "$PROJECT_DIR/build/module-cache" \
-           -I /opt/homebrew/include -L /opt/homebrew/lib -lmpv \
-           -Xlinker -rpath -Xlinker /opt/homebrew/lib \
-           -Xlinker -rpath -Xlinker /opt/homebrew/opt/ffmpeg/lib \
-           -Xlinker -rpath -Xlinker "/Applications/Glass Player.app/Contents/Frameworks" \
+           -Xcc -DGL_SILENCE_DEPRECATION \
+           -I /opt/homebrew/include \
+           -L "$FRAMEWORKS_DIR" \
+           -lmpv \
+           -Xlinker -rpath -Xlinker "$FRAMEWORKS_DIR" \
            -framework Cocoa -framework Metal -framework MetalFX \
            -framework OpenGL -framework QuartzCore -framework CoreVideo \
            -framework IOKit -framework IOSurface -framework AVFoundation \
@@ -30,8 +53,7 @@ if [[ ! -f "$PROJECT_DIR/build/test_ai_metal_pipeline" ]] || [[ "$1" == "--rebui
            "$PROJECT_DIR"/Sources/WelcomeWindow.swift \
            "$PROJECT_DIR/scripts/test_ai_metal_pipeline.swift" \
            -o "$PROJECT_DIR/build/test_ai_metal_pipeline"
-    echo "  ✓ Compiled to $PROJECT_DIR/build/test_ai_metal_pipeline"
+    echo "  ✓ Compiled to $PROJECT_DIR/build/test_ai_metal_pipeline (100% Glass Player bundled frameworks)"
 fi
 
-# Execute the test binary
 exec "$PROJECT_DIR/build/test_ai_metal_pipeline"
