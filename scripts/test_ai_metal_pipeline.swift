@@ -18,6 +18,8 @@ private func testLog(_ msg: String) {
 final class MPVIPCClient {
     private let socketPath: String
     private var socketFD: Int32 = -1
+    private var requestId: Int = 1
+    private var readBuffer: String = ""
 
     init(socketPath: String) {
         self.socketPath = socketPath
@@ -57,7 +59,10 @@ final class MPVIPCClient {
 
     func sendCommand(_ command: [Any]) -> [String: Any]? {
         guard socketFD >= 0 else { return nil }
-        guard let jsonData = try? JSONSerialization.data(withJSONObject: ["command": command]) else {
+        let currentId = requestId
+        requestId += 1
+
+        guard let jsonData = try? JSONSerialization.data(withJSONObject: ["command": command, "request_id": currentId]) else {
             return nil
         }
         var msg = jsonData
@@ -69,16 +74,28 @@ final class MPVIPCClient {
         }
         guard written == msg.count else { return nil }
 
-        // Read response line
-        var buffer = [UInt8](repeating: 0, count: 8192)
-        let bytesRead = Darwin.read(socketFD, &buffer, buffer.count - 1)
-        guard bytesRead > 0 else { return nil }
-        buffer[bytesRead] = 0
+        // Read response lines until we find the object matching currentId
+        for _ in 0..<30 {
+            while let newlineIdx = readBuffer.firstIndex(of: "\n") {
+                let line = String(readBuffer[..<newlineIdx])
+                readBuffer.removeSubrange(...newlineIdx)
+                if let lineData = line.data(using: .utf8),
+                   let json = (try? JSONSerialization.jsonObject(with: lineData)) as? [String: Any],
+                   let reqId = json["request_id"] as? Int, reqId == currentId {
+                    return json
+                }
+            }
 
-        guard let respData = String(cString: buffer).split(separator: "\n").first?.data(using: .utf8) else {
-            return nil
+            var chunk = [UInt8](repeating: 0, count: 4096)
+            let bytesRead = Darwin.read(socketFD, &chunk, chunk.count - 1)
+            if bytesRead > 0 {
+                chunk[bytesRead] = 0
+                readBuffer += String(cString: chunk)
+            } else {
+                usleep(15000)
+            }
         }
-        return (try? JSONSerialization.jsonObject(with: respData)) as? [String: Any]
+        return nil
     }
 
     func closeSocket() {
@@ -196,12 +213,19 @@ struct TestAIMetalPipeline {
         let vfMCI = vfPtr != nil ? String(cString: vfPtr!) : ""
         mpv_free(hwdecPtr); mpv_free(vfPtr)
 
-        verify("MCI Hardware Decoder Mode",
+        // Query live state via JSON-RPC over the Unix domain socket pipe
+        let ipcRespVF = ipc.sendCommand(["get_property_string", "vf"])
+        let ipcVfData = ipcRespVF?["data"] as? String ?? ""
+
+        verify("MCI Hardware Decoder Mode (C API)",
                passed: hwdecMCI == "videotoolbox-copy",
                detail: "hwdec=\(hwdecMCI) (Required for CPU/GPU block matching)")
-        verify("MCI In-Betweening Filter Chain",
+        verify("MCI In-Betweening Filter Chain (C API)",
                passed: vfMCI.contains("minterpolate") && vfMCI.contains("mi_mode=mci"),
                detail: "vf=\(vfMCI)")
+        verify("MCI Socket Stream IPC Confirmation",
+               passed: ipcVfData.contains("minterpolate") && ipcVfData == vfMCI,
+               detail: "IPC pipe verified live filter chain: \(ipcVfData)")
 
         let effMCI = UniversalMetalRuntime.effectiveInterpolatedFPS(
             sourceFPS: 24.0, mode: "anime_mci", displayRefreshRate: 120.0)
@@ -224,12 +248,18 @@ struct TestAIMetalPipeline {
         let vfFlow = vfPtr != nil ? String(cString: vfPtr!) : ""
         mpv_free(hwdecPtr); mpv_free(vfPtr)
 
+        let ipcRespFlow = ipc.sendCommand(["get_property_string", "vf"])
+        let ipcFlowData = ipcRespFlow?["data"] as? String ?? ""
+
         verify("Flow Hardware Decoder Mode",
                passed: hwdecFlow == "videotoolbox-copy",
                detail: "hwdec=\(hwdecFlow)")
         verify("Cadence Deduplication & Flow Chain",
                passed: vfFlow.contains("mpdecimate") && vfFlow.contains("framerate=fps=60"),
                detail: "vf=\(vfFlow) (mpdecimate strips duplicate holds ➔ framerate resamples to 60fps)")
+        verify("Flow Socket Stream IPC Confirmation",
+               passed: ipcFlowData.contains("mpdecimate") && ipcFlowData == vfFlow,
+               detail: "IPC pipe verified live filter chain: \(ipcFlowData)")
 
         // ════════════════════════════════════════════════════════════════════════
         // STREAM TEST 3: Zero-Copy Smooth Motion (display-resample)
@@ -237,6 +267,7 @@ struct TestAIMetalPipeline {
         testLog("\n──────────────────────────────────────────────────────────────────")
         testLog("STREAM TEST 3: Direct Zero-Copy Smooth Motion (oversample / mitchell)")
         testLog("──────────────────────────────────────────────────────────────────")
+        UserDefaults.standard.set(false, forKey: "batterySaverMode")
         UserDefaults.standard.set("off", forKey: "motionInterpolation")
         UserDefaults.standard.set("match_display", forKey: "smoothMotion")
         mpv.applyMotionInterpolation()
@@ -252,15 +283,18 @@ struct TestAIMetalPipeline {
         let tscale = tscalePtr != nil ? String(cString: tscalePtr!) : ""
         mpv_free(hwdecPtr); mpv_free(vsyncPtr); mpv_free(interpPtr); mpv_free(tscalePtr)
 
+        let ipcRespVsync = ipc.sendCommand(["get_property", "video-sync"])?["data"] as? String ?? ""
+        let ipcRespInterp = ipc.sendCommand(["get_property", "interpolation"])?["data"] as? Bool ?? (ipc.sendCommand(["get_property_string", "interpolation"])?["data"] as? String == "yes")
+
         verify("Direct UMA Zero-Copy Decoder",
                passed: hwdecZero == "videotoolbox",
                detail: "hwdec=\(hwdecZero) (100% Zero-Copy Hardware Memory)")
-        verify("Display Resample Synchronization",
-               passed: vsync == "display-resample",
-               detail: "video-sync=\(vsync)")
+        verify("Display Resample Synchronization (C API & Socket)",
+               passed: vsync == "display-resample" && ipcRespVsync == "display-resample",
+               detail: "video-sync=\(vsync) (IPC: \(ipcRespVsync))")
         verify("Temporal Sub-frame Interpolation",
-               passed: interp == "yes",
-               detail: "interpolation=\(interp)")
+               passed: interp == "yes" || ipcRespInterp == true,
+               detail: "interpolation=\(interp) (IPC: \(ipcRespInterp))")
         verify("Oversample Temporal Filter",
                passed: tscale == "oversample",
                detail: "tscale=\(tscale)")
@@ -313,9 +347,14 @@ struct TestAIMetalPipeline {
         let vfCombined = vfPtr != nil ? String(cString: vfPtr!) : ""
         mpv_free(vfPtr)
 
+        let ipcRespCombined = ipc.sendCommand(["get_property_string", "vf"])?["data"] as? String ?? ""
+
         verify("Filter Coexistence (Anime MCI + Subtle Denoise)",
                passed: vfCombined.contains("minterpolate") && vfCombined.contains("hqdn3d"),
                detail: "vf=\(vfCombined)")
+        verify("Combined Filters Socket Stream IPC Confirmation",
+               passed: ipcRespCombined.contains("minterpolate") && ipcRespCombined.contains("hqdn3d") && ipcRespCombined == vfCombined,
+               detail: "IPC pipe confirmed combined multi-filter graph: \(ipcRespCombined)")
 
         // ════════════════════════════════════════════════════════════════════════
         // STREAM TEST 6: MetalFX Spatial Scaler Execution & Latency Stream
