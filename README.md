@@ -53,6 +53,12 @@ Repository: <https://github.com/khr898/Glass-player-macOS>
 ### Smart Video Resume (Watch Later)
 - Automatically persists playback positions on window close, playlist change, or app quit (`Cmd+Q`), and resumes at the exact second upon re-opening.
 
+### Timeline Chapter Markers & Skip Chapter
+- **Visual Chapter Notches**: Automatically renders subtle chapter tick dividers across the timeline slider based on media chapter timestamps.
+- **Dynamic Skip Chapter Button**: Displays a dedicated skip chapter button in the HUD controls when media contains chapters.
+- **Chapter Hover Context**: Hovering over the timeline preview displays the active chapter title alongside the timestamp.
+- **Chapter Navigation Menu**: Pop-up menu to jump directly to any chapter.
+
 ### Remote Streaming & Rclone Browser
 - Built-in **Remote Browser** for `rclone serve http` endpoints.
 - In-memory zero disk cache (`demuxer-max-bytes` up to 2 GB) with fast seek, auto-reconnect, and stream optimization.
@@ -66,6 +72,8 @@ Repository: <https://github.com/khr898/Glass-player-macOS>
 | **Play / Pause** | `Space` or `K` |
 | **Seek -5 s / +5 s** | `Left Arrow` / `Right Arrow` |
 | **Seek -10 s / +10 s** | `J` / `L` |
+| **Next Chapter** | `Shift + N` |
+| **Previous Chapter** | `Shift + P` |
 | **Frame Step Back / Forward** | `,` / `.` |
 | **Speed -0.25x / +0.25x** (0.25x-4x) | `[` / `]` |
 | **Volume -5% / +5%** (up to 200%) | `Down Arrow` / `Up Arrow` |

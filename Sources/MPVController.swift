@@ -73,14 +73,23 @@ struct TrackInfo {
         self.lang = lang
         self.codec = codec
         self.selected = selected
-        // Pre-compute label once to avoid repeated string joins
+
+        // Pre-format display label once at creation
         var parts: [String] = []
         if let t = title, !t.isEmpty { parts.append(t) }
-        if let l = lang, !l.isEmpty  { parts.append(l.uppercased()) }
-        if let c = codec, !c.isEmpty { parts.append(c) }
-        if parts.isEmpty { parts.append("Track \(id)") }
-        self.label = parts.joined(separator: " · ")
+        if let l = lang, !l.isEmpty { parts.append("(\(l))") }
+        if let c = codec, !c.isEmpty { parts.append("[\(c)]") }
+        self.label = parts.isEmpty ? "\(type.capitalized) Track \(id)" : parts.joined(separator: " ")
     }
+}
+
+// ---------------------------------------------------------------------------
+// Chapter information parsed from mpv's chapter-list
+// ---------------------------------------------------------------------------
+struct ChapterInfo: Equatable {
+    let index: Int
+    let title: String
+    let time: Double // Start time in seconds
 }
 
 // ---------------------------------------------------------------------------
@@ -139,6 +148,11 @@ protocol MPVControllerDelegate: AnyObject {
     func mpvPlaybackEnded(error: String?)
     func mpvTracksChanged(_ tracks: [TrackInfo])
     func mpvPlaybackRestarted()
+    func mpvChaptersChanged(_ chapters: [ChapterInfo], currentChapter: Int)
+}
+
+extension MPVControllerDelegate {
+    func mpvChaptersChanged(_ chapters: [ChapterInfo], currentChapter: Int) {}
 }
 
 // ---------------------------------------------------------------------------
@@ -283,6 +297,35 @@ class MPVController {
             tracksLock.unlock()
         }
     }
+
+    // Parsed chapter list (thread-safe protected wrapper)
+    private let chaptersLock = NSLock()
+    private var _chapters: [ChapterInfo] = []
+    var chapters: [ChapterInfo] {
+        get {
+            chaptersLock.lock()
+            defer { chaptersLock.unlock() }
+            return _chapters
+        }
+        set {
+            chaptersLock.lock()
+            _chapters = newValue
+            chaptersLock.unlock()
+        }
+    }
+    private var _currentChapter: Int = -1
+    var currentChapter: Int {
+        get {
+            chaptersLock.lock()
+            defer { chaptersLock.unlock() }
+            return _currentChapter
+        }
+        set {
+            chaptersLock.lock()
+            _currentChapter = newValue
+            chaptersLock.unlock()
+        }
+    }
     // Current shader preset name (nil = none)
     var currentShaderPreset: String?
     // Whether shaders are available
@@ -407,6 +450,9 @@ class MPVController {
         observeProperty("track-list/count", format: MPV_FORMAT_INT64)
         observeProperty("sid", format: MPV_FORMAT_INT64)
         observeProperty("aid", format: MPV_FORMAT_INT64)
+        observeProperty("chapters", format: MPV_FORMAT_INT64)
+        observeProperty("chapter", format: MPV_FORMAT_INT64)
+        observeProperty("chapter-list/count", format: MPV_FORMAT_INT64)
 
         // 5. Start event loop
         startEventLoop()
@@ -732,6 +778,54 @@ class MPVController {
         }
     }
 
+    // MARK: - Chapter List Parsing & Navigation
+
+    func refreshChapterList() {
+        guard let handle = mpvHandle else { return }
+        var count: Int64 = 0
+        mpv_get_property(handle, "chapters", MPV_FORMAT_INT64, &count)
+
+        var newChapters: [ChapterInfo] = []
+        for i in 0..<Int(count) {
+            let prefix = "chapter-list/\(i)"
+            var timeVal: Double = 0.0
+            let timeOk = mpv_get_property(handle, "\(prefix)/time", MPV_FORMAT_DOUBLE, &timeVal) >= 0
+            let title = getString("\(prefix)/title") ?? "Chapter \(i + 1)"
+
+            newChapters.append(ChapterInfo(
+                index: i,
+                title: title,
+                time: timeOk ? timeVal : 0.0
+            ))
+        }
+        chapters = newChapters
+
+        var curr: Int64 = -1
+        mpv_get_property(handle, "chapter", MPV_FORMAT_INT64, &curr)
+        currentChapter = Int(curr)
+
+        let snapshot = newChapters
+        let current = Int(curr)
+        DispatchQueue.main.async { [weak self] in
+            self?.delegate?.mpvChaptersChanged(snapshot, currentChapter: current)
+        }
+    }
+
+    func nextChapter() {
+        guard let handle = mpvHandle else { return }
+        mpv_command_string(handle, "add chapter 1")
+    }
+
+    func prevChapter() {
+        guard let handle = mpvHandle else { return }
+        mpv_command_string(handle, "add chapter -1")
+    }
+
+    func setChapter(_ index: Int) {
+        guard let handle = mpvHandle else { return }
+        mpv_command_string(handle, "set chapter \(index)")
+    }
+
     func getString(_ name: String) -> String? {
         guard let handle = mpvHandle else { return nil }
         guard let cstr = mpv_get_property_string(handle, name) else { return nil }
@@ -1034,6 +1128,7 @@ class MPVController {
                 case MPV_EVENT_FILE_LOADED:
                     self.fileLoadedAt = CACurrentMediaTime()
                     self.refreshTrackList()
+                    self.refreshChapterList()
                     DispatchQueue.main.async { [weak self] in self?.delegate?.mpvFileLoaded() }
 
                 case MPV_EVENT_PLAYBACK_RESTART:
@@ -1059,6 +1154,11 @@ class MPVController {
                         || strcmp(cName, "sid") == 0
                         || strcmp(cName, "aid") == 0 {
                         self.refreshTrackList()
+                    }
+                    if strcmp(cName, "chapters") == 0
+                        || strcmp(cName, "chapter-list/count") == 0
+                        || strcmp(cName, "chapter") == 0 {
+                        self.refreshChapterList()
                     }
 
                     switch prop.format {

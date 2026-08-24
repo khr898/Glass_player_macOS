@@ -201,6 +201,40 @@ struct TestRunner {
         assert(batchVals == [0.0, 0.5, 1.0], "Batch clamp vDSP array buffer in-place")
         print("  ✓ NaN-Safe Scalar Clamping & Lerp Gate Passed")
 
+        // Test 11: Chapter Invariants & Timeline Marker Gate
+        print("[TEST 11] Chapter Invariants & Timeline Marker Gate...")
+        let sampleChapters = [
+            ChapterInfo(index: 0, title: "Prologue", time: 0.0),
+            ChapterInfo(index: 1, title: "The Journey Begins", time: 25.0),
+            ChapterInfo(index: 2, title: "The Encounter", time: 60.0),
+            ChapterInfo(index: 3, title: "Epilogue", time: 95.0),
+        ]
+        let totalDuration: Double = 100.0
+        let markers = sampleChapters.map { totalDuration > 0 ? $0.time / totalDuration : 0 }
+        assert(markers == [0.0, 0.25, 0.60, 0.95], "Markers correctly normalized across duration")
+
+        let visibleMarkers = markers.filter { $0 > 0.005 && $0 < 0.995 }
+        assert(visibleMarkers == [0.25, 0.60, 0.95], "Start (0.0) marker filtered from interior track notch list")
+
+        // Chapter lookup tests
+        let lookup1 = sampleChapters.last(where: { $0.time <= 10.0 + 0.05 })
+        assert(lookup1?.title == "Prologue", "Lookup at 10s gives Prologue")
+
+        let lookup2 = sampleChapters.last(where: { $0.time <= 30.0 + 0.05 })
+        assert(lookup2?.title == "The Journey Begins", "Lookup at 30s gives Chapter 2")
+
+        let lookup3 = sampleChapters.last(where: { $0.time <= 80.0 + 0.05 })
+        assert(lookup3?.title == "The Encounter", "Lookup at 80s gives Chapter 3")
+
+        let lookup4 = sampleChapters.last(where: { $0.time <= 99.0 + 0.05 })
+        assert(lookup4?.title == "Epilogue", "Lookup at 99s gives Epilogue")
+
+        // Zero duration edge case
+        let zeroDuration: Double = 0.0
+        let zeroMarkers = sampleChapters.map { zeroDuration > 0 ? $0.time / zeroDuration : 0.0 }
+        assert(zeroMarkers.allSatisfy { $0 == 0.0 }, "Zero duration does not produce NaN/Inf")
+        print("  ✓ Chapter Invariants & Timeline Marker Gate Passed")
+
         print("=== ALL TDD UNIT TESTS PASSED ===")
     }
 }

@@ -56,6 +56,11 @@ class PlayerWindow: NSWindowController, NSWindowDelegate, MPVControllerDelegate,
     private let audioButton = NSButton()
     private let shaderButton = NSButton()
     private let metalButton = NSButton()
+    private let skipChapterButton = NSButton()
+
+    // Chapters
+    private var currentChapters: [ChapterInfo] = []
+    private var currentChapterIndex: Int = -1
 
     // Center group: transport
     private let seekBackButton = NSButton()
@@ -653,6 +658,13 @@ class PlayerWindow: NSWindowController, NSWindowDelegate, MPVControllerDelegate,
         metalButton.action = #selector(showMetalMenu(_:))
         metalButton.toolTip = "Metal 4 & Neural Acceleration"
         leftControlsStack.addArrangedSubview(metalButton)
+
+        configureIconButton(skipChapterButton, symbolName: "forward.frame.fill", size: 15)
+        skipChapterButton.target = self
+        skipChapterButton.action = #selector(skipChapterAction)
+        skipChapterButton.toolTip = "Next Chapter (Shift+N)"
+        skipChapterButton.isHidden = true
+        leftControlsStack.addArrangedSubview(skipChapterButton)
 
         controlsContainer.addSubview(leftControlsStack)
 
@@ -1471,6 +1483,30 @@ class PlayerWindow: NSWindowController, NSWindowDelegate, MPVControllerDelegate,
         }
     }
 
+    // ── Chapter Actions ──
+
+    @objc private func skipChapterAction() {
+        mpv.nextChapter()
+    }
+
+    @objc private func showChapterMenu(_ sender: NSButton) {
+        guard !currentChapters.isEmpty else { return }
+        let menu = NSMenu()
+        for ch in currentChapters {
+            let titleText = "\(formatTime(ch.time))  \(ch.title)"
+            let item = NSMenuItem(title: titleText, action: #selector(selectChapterAction(_:)), keyEquivalent: "")
+            item.target = self
+            item.tag = ch.index
+            item.state = (ch.index == currentChapterIndex) ? .on : .off
+            menu.addItem(item)
+        }
+        showMenu(menu, from: sender)
+    }
+
+    @objc private func selectChapterAction(_ sender: NSMenuItem) {
+        mpv.setChapter(sender.tag)
+    }
+
     // ═══════════════════════════════════════════════════════════════════
     // MARK: - Pause Indicator
     // ═══════════════════════════════════════════════════════════════════
@@ -2103,6 +2139,14 @@ class PlayerWindow: NSWindowController, NSWindowDelegate, MPVControllerDelegate,
                 toggleTelemetryHUD()
                 return true
             }
+            if event.keyCode == 45 { // N (Shift+N) - Next Chapter
+                mpv.nextChapter()
+                return true
+            }
+            if event.keyCode == 35 { // P (Shift+P) - Previous Chapter
+                mpv.prevChapter()
+                return true
+            }
         }
 
         let chars = event.charactersIgnoringModifiers?.lowercased() ?? ""
@@ -2458,6 +2502,9 @@ class PlayerWindow: NSWindowController, NSWindowDelegate, MPVControllerDelegate,
             if let dur = value as? Double {
                 duration = dur
                 remainingTimeLabel.stringValue = "-" + formatTime(dur)
+                if dur > 0 && !currentChapters.isEmpty {
+                    timelineSlider.chapterMarkers = currentChapters.map { $0.time / dur }
+                }
             }
         case "pause":
             if let flag = value as? Int32 {
@@ -2614,6 +2661,10 @@ class PlayerWindow: NSWindowController, NSWindowDelegate, MPVControllerDelegate,
         userPausedDuringLoad = false
         lastDisplayedSecond = -1
         lastConfirmedThumbnailTime = -1
+        currentChapters = []
+        currentChapterIndex = -1
+        skipChapterButton.isHidden = true
+        timelineSlider.chapterMarkers = []
         thumbnailCache.removeAll(keepingCapacity: true)
         thumbnailTimes.removeAll(keepingCapacity: true)
         thumbnailAccessOrder.removeAll()
@@ -2646,6 +2697,32 @@ class PlayerWindow: NSWindowController, NSWindowDelegate, MPVControllerDelegate,
         // Dim audio button if only one audio track
         let audioCount = tracks.filter { $0.type == "audio" }.count
         audioButton.alphaValue = audioCount > 1 ? 1.0 : 0.5
+    }
+
+    func mpvChaptersChanged(_ chapters: [ChapterInfo], currentChapter: Int) {
+        self.currentChapters = chapters
+        self.currentChapterIndex = currentChapter
+
+        let hasChapters = !chapters.isEmpty
+        skipChapterButton.isHidden = !hasChapters
+
+        if hasChapters {
+            if duration > 0 {
+                timelineSlider.chapterMarkers = chapters.map { $0.time / duration }
+            }
+            if currentChapter >= 0 && currentChapter < chapters.count {
+                let nextIndex = currentChapter + 1
+                if nextIndex < chapters.count {
+                    skipChapterButton.toolTip = "Next: \(chapters[nextIndex].title) (Shift+N)"
+                } else {
+                    skipChapterButton.toolTip = "Current: \(chapters[currentChapter].title) (Last Chapter)"
+                }
+            } else {
+                skipChapterButton.toolTip = "Next Chapter (Shift+N)"
+            }
+        } else {
+            timelineSlider.chapterMarkers = []
+        }
     }
 
     // ═══════════════════════════════════════════════════════════════════
@@ -3213,8 +3290,13 @@ class PlayerWindow: NSWindowController, NSWindowDelegate, MPVControllerDelegate,
 
         container.frame = NSRect(x: x, y: y, width: previewW, height: previewH)
 
-        // Update time label (always ms-accurate)
-        previewTimeLabel?.stringValue = formatTimePrecise(time)
+        // Update time label (always ms-accurate + chapter title if available)
+        let hoveredChapter = currentChapters.last(where: { $0.time <= time + 0.05 })
+        if let ch = hoveredChapter, !ch.title.isEmpty {
+            previewTimeLabel?.stringValue = "\(formatTimePrecise(time)) • \(ch.title)"
+        } else {
+            previewTimeLabel?.stringValue = formatTimePrecise(time)
+        }
 
         // Fade in
         if container.alphaValue < 0.5 {
@@ -3798,6 +3880,7 @@ class SliderCoordinator: ObservableObject {
     @Published var isVertical: Bool = false
     @Published var isHovered: Bool = false
     @Published var isDragging: Bool = false
+    @Published var chapterMarkers: [Double] = []
 
     var onValueChanged: ((Double) -> Void)?
     var onDragEnded:    ((Double) -> Void)?
@@ -3850,6 +3933,18 @@ private struct LiquidGlassSliderView: View {
                             height: coordinator.isVertical ? geo.size.height * clampedFraction : thickness
                         )
                 }
+
+                // Chapter Markers (Horizontal only, within track caps)
+                if !coordinator.isVertical && !coordinator.chapterMarkers.isEmpty {
+                    ForEach(Array(coordinator.chapterMarkers.enumerated()), id: \.offset) { _, marker in
+                        if marker > 0.005 && marker < 0.995 {
+                            Rectangle()
+                                .fill(Color.black.opacity(0.35))
+                                .frame(width: 1.5, height: thickness)
+                                .offset(x: geo.size.width * CGFloat(marker) - 0.75)
+                        }
+                    }
+                }
             }
             .frame(width: geo.size.width, height: geo.size.height, alignment: .center)
             .contentShape(Rectangle())
@@ -3891,6 +3986,7 @@ private struct LiquidGlassSliderView: View {
 private class LegacyGlassSliderCell: NSSliderCell {
     // Simple animated bar height — driven by the parent slider
     var barHeight: CGFloat = 4
+    var chapterMarkers: [Double] = []
 
     override func barRect(flipped: Bool) -> NSRect {
         guard let cv = controlView else { return super.barRect(flipped: flipped) }
@@ -3922,6 +4018,24 @@ private class LegacyGlassSliderCell: NSSliderCell {
         }
         NSColor.white.withAlphaComponent(0.65).setFill()
         NSBezierPath(roundedRect: fill, xRadius: r, yRadius: r).fill()
+
+        // Chapter markers
+        let isVertical = (controlView as? NSSlider)?.isVertical == true
+        if !isVertical && !chapterMarkers.isEmpty {
+            NSGraphicsContext.saveGraphicsState()
+            let trackPath = NSBezierPath(roundedRect: aRect, xRadius: r, yRadius: r)
+            trackPath.addClip()
+
+            NSColor.black.withAlphaComponent(0.35).setFill()
+            for marker in chapterMarkers {
+                if marker > 0.005 && marker < 0.995 {
+                    let x = aRect.origin.x + aRect.width * CGFloat(marker)
+                    let markerRect = NSRect(x: x - 0.75, y: aRect.origin.y, width: 1.5, height: aRect.height)
+                    NSBezierPath(rect: markerRect).fill()
+                }
+            }
+            NSGraphicsContext.restoreGraphicsState()
+        }
     }
 
     override func drawFocusRingMask(withFrame cellFrame: NSRect, in controlView: NSView) {}
@@ -3931,6 +4045,9 @@ private class LegacyGlassSliderCell: NSSliderCell {
 private class LegacyGlassNSSlider: NSSlider {
     var onValueChanged: ((Double) -> Void)?
     var onDragEnded:    ((Double) -> Void)?
+    var chapterMarkers: [Double] = [] {
+        didSet { legacyCell.chapterMarkers = chapterMarkers; needsDisplay = true }
+    }
 
     private var legacyCell: LegacyGlassSliderCell { cell as! LegacyGlassSliderCell }
     private var currentBarHeight: CGFloat = 4 {
@@ -4049,6 +4166,12 @@ class GlassSlider: NSView {
             rebuildImpl()
         }
     }
+    var chapterMarkers: [Double] = [] {
+        didSet {
+            coordinator.chapterMarkers = chapterMarkers
+            (hostView as? LegacyGlassNSSlider)?.chapterMarkers = chapterMarkers
+        }
+    }
     override var mouseDownCanMoveWindow: Bool { false }
 
     // MARK: – Implementation (set once at init / OS check)
@@ -4085,6 +4208,7 @@ class GlassSlider: NSView {
         coordinator.maxValue = maxValue
         coordinator.value = doubleValue
         coordinator.isVertical = isVertical
+        coordinator.chapterMarkers = chapterMarkers
         coordinator.onValueChanged = { [weak self] v in
             guard let self = self else { return }
             self.doubleValue = v
@@ -4115,6 +4239,7 @@ class GlassSlider: NSView {
         legacy.minValue    = minValue
         legacy.maxValue    = maxValue
         legacy.doubleValue = doubleValue
+        legacy.chapterMarkers = chapterMarkers
         if isVertical { legacy.isVertical = true }
         legacy.onValueChanged = { [weak self] v in self?.onValueChanged?(v) }
         legacy.onDragEnded    = { [weak self] v in self?.onDragEnded?(v) }
