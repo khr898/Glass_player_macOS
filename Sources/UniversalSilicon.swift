@@ -47,37 +47,25 @@ enum UniversalSiliconQoS {
 // hot-path single-value operations.
 // ═══════════════════════════════════════════════════════════════════════════
 
-/// Clamp a scalar Double to [0, 1] via vDSP (AMX/NEON auto-dispatch).
+/// Clamp a scalar Double to [0, 1] (NaN-safe direct ARM64 instruction).
 @inline(__always)
 func clampUnitIntervalAccelerate(_ value: Double) -> Double {
-    var input = value
-    var lower = 0.0
-    var upper = 1.0
-    var output = 0.0
-    vDSP_vclipD(&input, 1, &lower, &upper, &output, 1, 1)
-    return output
+    if value.isNaN { return 0.0 }
+    return min(max(value, 0.0), 1.0)
 }
 
-/// Clamp a scalar Double to [lower, upper] via vDSP (AMX/NEON auto-dispatch).
+/// Clamp a scalar Double to [lower, upper] (NaN-safe direct ARM64 instruction).
 @inline(__always)
 func clampRangeAccelerate(_ value: Double, lower: Double, upper: Double) -> Double {
-    var input = value
-    var low = lower
-    var high = upper
-    var output = 0.0
-    vDSP_vclipD(&input, 1, &low, &high, &output, 1, 1)
-    return output
+    if value.isNaN { return lower }
+    return min(max(value, lower), upper)
 }
 
-/// Clamp Float volume to [0, 1] via vDSP — used in CoreAudio system volume paths.
+/// Clamp Float volume to [0, 1] (NaN-safe direct ARM64 instruction).
 @inline(__always)
 func clampVolumeAccelerate(_ value: Float) -> Float {
-    var input = value
-    var lower: Float = 0.0
-    var upper: Float = 1.0
-    var output: Float = 0.0
-    vDSP_vclip(&input, 1, &lower, &upper, &output, 1, 1)
-    return output
+    if value.isNaN { return 0.0 }
+    return min(max(value, 0.0), 1.0)
 }
 
 /// Batch-clamp an array of Doubles to [lower, upper] in-place via vDSP.
@@ -93,16 +81,11 @@ func batchClampAccelerate(_ values: inout [Double], lower: Double, upper: Double
     }
 }
 
-/// Linear interpolation via Accelerate — safe for timeline scrubbing math.
+/// Linear interpolation (NaN-safe direct math).
 @inline(__always)
 func lerpAccelerate(_ a: Double, _ b: Double, _ t: Double) -> Double {
     let clamped = clampUnitIntervalAccelerate(t)
-    // a + (b - a) * t  computed via vDSP
-    var diff = b - a
-    var result = 0.0
-    var ct = clamped
-    vDSP_vsmulD(&ct, 1, &diff, &result, 1, 1)
-    return a + result
+    return a + (b - a) * clamped
 }
 
 // ═══════════════════════════════════════════════════════════════════════════

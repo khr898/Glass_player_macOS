@@ -183,6 +183,24 @@ struct TestRunner {
         assert(PlayerWindow.shouldSpawnBackgroundThumbnailMPV(isURL: false) == true, "ThumbnailMPV SHOULD spawn on local files for instant hovering")
         print("  ✓ Remote Thumbnail Generator Policy Gate Passed")
 
+        // Test 10: NaN-Safe Scalar Clamping & Lerp Optimization Gate
+        print("[TEST 10] NaN-Safe Scalar Clamping & Lerp Optimization Gate...")
+        assert(clampUnitIntervalAccelerate(0.5) == 0.5, "Standard clamp within [0, 1]")
+        assert(clampUnitIntervalAccelerate(-1.5) == 0.0, "Lower bound clamp to 0.0")
+        assert(clampUnitIntervalAccelerate(2.5) == 1.0, "Upper bound clamp to 1.0")
+        assert(clampUnitIntervalAccelerate(Double.nan) == 0.0, "NaN must safely clamp to 0.0")
+        assert(clampRangeAccelerate(-5.0, lower: 0.0, upper: 10.0) == 0.0, "Range clamp lower")
+        assert(clampRangeAccelerate(15.0, lower: 0.0, upper: 10.0) == 10.0, "Range clamp upper")
+        assert(clampRangeAccelerate(Double.nan, lower: 5.0, upper: 10.0) == 5.0, "Range clamp NaN safely yields lower")
+        assert(clampVolumeAccelerate(Float.nan) == 0.0, "Volume Float NaN safely clamps to 0.0")
+        assert(lerpAccelerate(10.0, 20.0, 0.5) == 15.0, "Lerp midpoint calculation")
+        assert(lerpAccelerate(10.0, 20.0, Double.nan) == 10.0, "Lerp with NaN t safely yields start value")
+
+        var batchVals: [Double] = [-10.0, 0.5, 20.0]
+        batchClampAccelerate(&batchVals, lower: 0.0, upper: 1.0)
+        assert(batchVals == [0.0, 0.5, 1.0], "Batch clamp vDSP array buffer in-place")
+        print("  ✓ NaN-Safe Scalar Clamping & Lerp Gate Passed")
+
         print("=== ALL TDD UNIT TESTS PASSED ===")
     }
 }

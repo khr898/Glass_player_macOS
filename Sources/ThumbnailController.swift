@@ -14,7 +14,6 @@ import Cocoa
 class ThumbnailMPV {
     private var handle: OpaquePointer?
     private let queue = DispatchQueue(label: "com.glassplayer.thumbnail-mpv", qos: .utility)
-    private let tmpPath: String
     private var currentFile: String?
     private var currentIsURL = false
     // ponytail: set by shutdown() so the load/seek polling loops bail immediately
@@ -24,7 +23,6 @@ class ThumbnailMPV {
     private var shouldCancel = false
 
     init() {
-        tmpPath = NSTemporaryDirectory() + "glassplayer_thumb_\(ProcessInfo.processInfo.processIdentifier).jpg"
         setupMPV()
     }
 
@@ -56,9 +54,6 @@ class ThumbnailMPV {
         setOpt("demuxer-max-bytes", "5MiB")
         setOpt("demuxer-max-back-bytes", "1MiB")
         setOpt("stream-lavf-o", "fflags=+fastseek,reconnect=1,reconnect_streamed=1,reconnect_delay_max=5")
-        // JPEG output for speed
-        setOpt("screenshot-format", "jpg")
-        setOpt("screenshot-jpeg-quality", "50")
 
         let err = mpv_initialize(handle!)
         if err < 0 {
@@ -113,7 +108,90 @@ class ThumbnailMPV {
         }
     }
 
-    /// Seek to time and take screenshot. Thread-safe. Returns resized NSImage or nil.
+    /// Construct a resized NSImage directly from raw uncompressed mpv node map.
+    private func imageFromRawNode(_ resultNode: mpv_node) -> NSImage? {
+        guard resultNode.format == MPV_FORMAT_NODE_MAP, let nodeMap = resultNode.u.list else { return nil }
+        let count = Int(nodeMap.pointee.num)
+        var width: Int = 0
+        var height: Int = 0
+        var stride: Int = 0
+        var pixelFormat: String = ""
+        var rawDataPtr: UnsafeMutableRawPointer? = nil
+        var rawDataSize: Int = 0
+
+        for i in 0..<count {
+            guard let keyPtr = nodeMap.pointee.keys[i] else { continue }
+            let key = String(cString: keyPtr)
+            let valNode = nodeMap.pointee.values[i]
+            switch key {
+            case "w":
+                if valNode.format == MPV_FORMAT_INT64 { width = Int(valNode.u.int64) }
+            case "h":
+                if valNode.format == MPV_FORMAT_INT64 { height = Int(valNode.u.int64) }
+            case "stride":
+                if valNode.format == MPV_FORMAT_INT64 { stride = Int(valNode.u.int64) }
+            case "format":
+                if valNode.format == MPV_FORMAT_STRING, let str = valNode.u.string {
+                    pixelFormat = String(cString: str)
+                }
+            case "data":
+                if valNode.format == MPV_FORMAT_BYTE_ARRAY, let ba = valNode.u.ba {
+                    rawDataPtr = ba.pointee.data
+                    rawDataSize = ba.pointee.size
+                }
+            default:
+                break
+            }
+        }
+
+        guard width > 0, height > 0, stride > 0, let dataPtr = rawDataPtr, rawDataSize > 0 else {
+            return nil
+        }
+
+        // Determine bitmap info based on pixel format
+        let bitmapInfo: CGBitmapInfo
+        switch pixelFormat {
+        case "bgr0":
+            bitmapInfo = CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
+        case "bgra":
+            bitmapInfo = CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
+        case "rgba":
+            bitmapInfo = CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue)
+        case "rgb0":
+            bitmapInfo = CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue)
+        default:
+            bitmapInfo = CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
+        }
+
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        let data = Data(bytes: dataPtr, count: rawDataSize)
+        guard let provider = CGDataProvider(data: data as CFData) else { return nil }
+        guard let cgImage = CGImage(
+            width: width,
+            height: height,
+            bitsPerComponent: 8,
+            bitsPerPixel: 32,
+            bytesPerRow: stride,
+            space: colorSpace,
+            bitmapInfo: bitmapInfo,
+            provider: provider,
+            decode: nil,
+            shouldInterpolate: true,
+            intent: .defaultIntent
+        ) else {
+            return nil
+        }
+
+        let thumbSize = NSSize(width: 240, height: 135)
+        let finalImage = NSImage(size: thumbSize, flipped: false) { rect in
+            guard let ctx = NSGraphicsContext.current?.cgContext else { return false }
+            ctx.draw(cgImage, in: rect)
+            return true
+        }
+        return finalImage
+    }
+
+    /// Seek to time and extract thumbnail in-memory (zero disk I/O). Thread-safe. Returns resized NSImage or nil.
     func generateThumbnail(at time: Double) -> NSImage? {
         guard let handle = handle else { return nil }
 
@@ -124,9 +202,6 @@ class ThumbnailMPV {
             mpv_command_string(handle, seekCmd)
 
             // Wait for PLAYBACK_RESTART with a hard wall-clock deadline.
-            // Do NOT break on MPV_EVENT_NONE — that event fires when the queue is
-            // momentarily empty, NOT when the seek is done. Network seek (rclone)
-            // can take >1s fetching the relevant chunk, so URL sources get a 2s budget; local 300ms.
             let deadline = CACurrentMediaTime() + (currentIsURL ? 2.0 : 0.3)
             var restarted = false
             while CACurrentMediaTime() < deadline {
@@ -134,49 +209,38 @@ class ThumbnailMPV {
                 guard let event = mpv_wait_event(handle, 0.05) else { break }
                 if event.pointee.event_id == MPV_EVENT_PLAYBACK_RESTART { restarted = true; break }
             }
-            // ponytail: if the seek never restarted (slow network stall), return
-            // nil rather than screenshotting a stale/wrong frame. A wrong frame
-            // cached here IS the "thumbnail ≠ frame" mismatch on click, and a
-            // stuck cached frame is why thumbnails "stay stuck" on rclone.
             guard restarted else { return nil }
 
-            // Take screenshot — stack-based withCString to avoid heap alloc
-            "screenshot-to-file".withCString { a0 in
-                self.tmpPath.withCString { a1 in
-                    "video".withCString { a2 in
-                        var cPtrs: [UnsafePointer<CChar>?] = [a0, a1, a2, nil]
-                        mpv_command(handle, &cPtrs)
-                    }
-                }
-            }
+            // Extract uncompressed frame buffer in-memory via screenshot-raw
+            var cmdNode0 = mpv_node()
+            cmdNode0.format = MPV_FORMAT_STRING
+            cmdNode0.u.string = UnsafeMutablePointer<CChar>(mutating: ("screenshot-raw" as NSString).utf8String)
 
-            // Give mpv time to flush the JPEG write to disk before we read it.
-            Thread.sleep(forTimeInterval: 0.015)
+            var cmdNode1 = mpv_node()
+            cmdNode1.format = MPV_FORMAT_STRING
+            cmdNode1.u.string = UnsafeMutablePointer<CChar>(mutating: ("video" as NSString).utf8String)
 
-            // Load the image
-            var result: NSImage? = nil
-            for attempt in 0..<4 {
-                if let img = NSImage(contentsOfFile: tmpPath) {
-                    let thumbSize = NSSize(width: 240, height: 135)
-                    result = NSImage(size: thumbSize, flipped: false) { rect in
-                        img.draw(in: rect,
-                                 from: NSRect(origin: .zero, size: img.size),
-                                 operation: .copy, fraction: 1.0)
-                        return true
-                    }
-                    break
+            var cmdArray = [cmdNode0, cmdNode1]
+            return cmdArray.withUnsafeMutableBufferPointer { bufPtr in
+                var list = mpv_node_list(num: 2, values: bufPtr.baseAddress, keys: nil)
+                var inputNode = mpv_node()
+                inputNode.format = MPV_FORMAT_NODE_ARRAY
+                inputNode.u.list = withUnsafeMutablePointer(to: &list) { $0 }
+
+                var resultNode = mpv_node()
+                let status = mpv_command_node(handle, &inputNode, &resultNode)
+
+                var resultImage: NSImage? = nil
+                if status >= 0 {
+                    resultImage = self.imageFromRawNode(resultNode)
+                    mpv_free_node_contents(&resultNode)
                 }
-                if attempt < 3 { Thread.sleep(forTimeInterval: 0.01) }
+                return resultImage
             }
-            try? FileManager.default.removeItem(atPath: tmpPath)
-            return result
         }
     }
 
     func shutdown() {
-        // ponytail: flip the cancel flag and wake mpv before sync-blocking on the
-        // queue, so any in-flight loadSource/generateThumbnail polling loop exits
-        // now instead of running out its 2–12s budget before we get to destroy.
         stop()
         queue.sync {
             if let handle = handle {
@@ -184,7 +248,6 @@ class ThumbnailMPV {
                 self.handle = nil
             }
         }
-        try? FileManager.default.removeItem(atPath: tmpPath)
         currentFile = nil
     }
 
@@ -196,6 +259,5 @@ class ThumbnailMPV {
         if let handle = handle {
             mpv_terminate_destroy(handle)
         }
-        try? FileManager.default.removeItem(atPath: tmpPath)
     }
 }

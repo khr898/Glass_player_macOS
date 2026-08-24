@@ -777,6 +777,10 @@ class ViewLayer: CAMetalLayer {
         // ── Step 3: tell mpv the frame was consumed ──
         if presented {
             reportSwap(renderCtx)
+        } else {
+            // Safety fallback: if drawable acquisition missed (e.g. transient window resize or occlusion),
+            // still notify mpv so its internal decode/render queue advances without deadlocking
+            reportSwap(renderCtx)
         }
 
         // Cycle buffer index

@@ -1338,6 +1338,13 @@ class MPVController {
         }
     }
 
+    /// Dynamically update display refresh rate when the active window moves to a different screen.
+    func updateDisplayFPS(_ newRefreshRate: Double) {
+        guard newRefreshRate > 0 else { return }
+        let fpsInt = Int(newRefreshRate.rounded())
+        setPropertyString("override-display-fps", "\(fpsInt)")
+    }
+
     /// Apply all user-changed settings from UserDefaults to the mpv instance.
     /// Called once after mpv_initialize so that settings survive restarts.
     private func applyUserDefaultsToMPV() {

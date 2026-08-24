@@ -3260,12 +3260,13 @@ class PlayerWindow: NSWindowController, NSWindowDelegate, MPVControllerDelegate,
 
             DispatchQueue.main.async {
                 if let image = image {
-                    // Cap cache size — LRU eviction: remove oldest 25% when over limit
+                    // Cap cache size — LRU eviction: batch remove oldest 25% when over limit
                     if self.thumbnailCache.count > self.thumbnailCacheLimit {
-                        let countToRemove = self.thumbnailCacheLimit / 4
-                        for _ in 0..<countToRemove {
-                            if !self.thumbnailAccessOrder.isEmpty {
-                                let oldestKey = self.thumbnailAccessOrder.removeFirst()
+                        let countToRemove = min(self.thumbnailCacheLimit / 4, self.thumbnailAccessOrder.count)
+                        if countToRemove > 0 {
+                            let keysToRemove = Array(self.thumbnailAccessOrder.prefix(countToRemove))
+                            self.thumbnailAccessOrder.removeFirst(countToRemove)
+                            for oldestKey in keysToRemove {
                                 self.thumbnailCache.removeValue(forKey: oldestKey)
                                 self.thumbnailTimes.removeValue(forKey: oldestKey)
                             }
@@ -3487,6 +3488,10 @@ class PlayerWindow: NSWindowController, NSWindowDelegate, MPVControllerDelegate,
 
     @objc private func screenParametersChanged(_ notification: Notification) {
         updateHDRMode()
+        if let screen = window?.screen {
+            let refresh = screen.maximumFramesPerSecond > 0 ? Double(screen.maximumFramesPerSecond) : 60.0
+            mpv.updateDisplayFPS(refresh)
+        }
     }
 
     /// Recomputes HDR/EDR output mode: screen supports EDR headroom AND
@@ -4003,19 +4008,13 @@ private class LegacyGlassNSSlider: NSSlider {
     override func hitTest(_ point: NSPoint) -> NSView? { bounds.contains(point) ? self : nil }
 
     private func animateBar(to target: CGFloat) {
-        let start = currentBarHeight; let delta = target - start
+        let delta = target - currentBarHeight
         guard abs(delta) > 0.5 else { currentBarHeight = target; return }
-        var step = 0; let steps = 9
-        let barTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 60.0, repeats: true) { [weak self] t in
-            guard let self = self else { t.invalidate(); return }
-            step += 1
-            let eased = 1 - pow(1 - CGFloat(step) / CGFloat(steps), 3)
-            self.currentBarHeight = start + delta * eased
-            if step >= steps { self.currentBarHeight = target; t.invalidate() }
+        NSAnimationContext.runAnimationGroup { ctx in
+            ctx.duration = 0.15
+            ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            self.currentBarHeight = target
         }
-        // ponytail: short 150ms burst on hover enter/leave — tolerance lets the
-        // OS coalesce the 9 ticks with nearby timer work. No perceptual effect.
-        barTimer.tolerance = 0.01
     }
 }
 

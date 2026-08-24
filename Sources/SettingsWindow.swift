@@ -138,16 +138,16 @@ class SettingsWindow: NSWindowController, NSTableViewDelegate, NSTableViewDataSo
 
     private func buildSections() {
         allSections = [
-            Section(title: "General",       icon: "gear",               builder: { [unowned self] in buildGeneralSection() }),
-            Section(title: "Video",         icon: "play.rectangle",     builder: { [unowned self] in buildVideoSection() }),
-            Section(title: "Audio",         icon: "speaker.wave.2",     builder: { [unowned self] in buildAudioSection() }),
-            Section(title: "Subtitles",     icon: "captions.bubble",    builder: { [unowned self] in buildSubtitlesSection() }),
-            Section(title: "Network",       icon: "network",            builder: { [unowned self] in buildNetworkSection() }),
-            Section(title: "Scaling",       icon: "arrow.up.left.and.arrow.down.right", builder: { [unowned self] in buildScalingSection() }),
-            Section(title: "Metal 4 & AI",  icon: "cpu",                builder: { [unowned self] in buildMetal4Section() }),
-            Section(title: "Color",         icon: "paintpalette",       builder: { [unowned self] in buildColorSection() }),
-            Section(title: "Anime4K",       icon: "sparkles",           builder: { [unowned self] in buildAnime4KSection() }),
-            Section(title: "Cache & Cleanup", icon: "trash",            builder: { [unowned self] in buildCleanupSection() }),
+            Section(title: "General",       icon: "gear",               builder: { [weak self] in self?.buildGeneralSection() ?? NSView() }),
+            Section(title: "Video",         icon: "play.rectangle",     builder: { [weak self] in self?.buildVideoSection() ?? NSView() }),
+            Section(title: "Audio",         icon: "speaker.wave.2",     builder: { [weak self] in self?.buildAudioSection() ?? NSView() }),
+            Section(title: "Subtitles",     icon: "captions.bubble",    builder: { [weak self] in self?.buildSubtitlesSection() ?? NSView() }),
+            Section(title: "Network",       icon: "network",            builder: { [weak self] in self?.buildNetworkSection() ?? NSView() }),
+            Section(title: "Scaling",       icon: "arrow.up.left.and.arrow.down.right", builder: { [weak self] in self?.buildScalingSection() ?? NSView() }),
+            Section(title: "Metal 4 & AI",  icon: "cpu",                builder: { [weak self] in self?.buildMetal4Section() ?? NSView() }),
+            Section(title: "Color",         icon: "paintpalette",       builder: { [weak self] in self?.buildColorSection() ?? NSView() }),
+            Section(title: "Anime4K",       icon: "sparkles",           builder: { [weak self] in self?.buildAnime4KSection() ?? NSView() }),
+            Section(title: "Cache & Cleanup", icon: "trash",            builder: { [weak self] in self?.buildCleanupSection() ?? NSView() }),
         ]
         sections = allSections
     }
